@@ -1,0 +1,6 @@
+{
+  "name": "Ride Profit Co-Pilot",
+  "description": "Smart Ride & Delivery Profit Co-Pilot for Indian gig drivers and delivery partners with English and Telugu support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
