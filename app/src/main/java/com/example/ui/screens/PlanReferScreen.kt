@@ -1,14 +1,10 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,21 +20,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.AppLanguage
 import com.example.ui.CoPilotUiState
-import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.CockpitCardBg
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitStroke
@@ -54,57 +46,55 @@ import java.util.Locale
 @Composable
 fun PlanReferScreen(
     state: CoPilotUiState,
-    strings: AppStrings,
-    onVerifyPhoneOtp: (String) -> Unit,
-    onActivatePlan: (String) -> Unit,
-    onSimulateReferralReward: () -> Unit
+    onActivatePlan: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val expiryFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+    val expiryFormatter = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
+    val hasActivePlan = state.userProfile.subscriptionExpiryMillis > System.currentTimeMillis()
     val expiryDateStr = remember(state.userProfile.subscriptionExpiryMillis) {
-        expiryFormatter.format(Date(state.userProfile.subscriptionExpiryMillis))
+        if (hasActivePlan) expiryFormatter.format(Date(state.userProfile.subscriptionExpiryMillis)) else ""
     }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("plan_refer_screen_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            .testTag("payment_screen_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Minimal Active Plan Card
+        // 1. Active Plan Status Card
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("subscription_status_card"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
                 border = BorderStroke(1.dp, CockpitStroke)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = strings.activeSubscriptionLabel,
+                        text = "ACTIVE SUBSCRIPTION",
                         style = MaterialTheme.typography.labelMedium,
                         color = SunlightTextMuted
                     )
                     Text(
-                        text = if (state.language == AppLanguage.TELUGU) {
-                            state.userProfile.activePlanNameTelugu
-                        } else {
-                            state.userProfile.activePlanName
-                        },
+                        text = if (hasActivePlan) state.userProfile.activePlanName else "No Active Pass",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = SunlightTextPrimary
                     )
                     Text(
-                        text = "${strings.expiresOnLabel}: $expiryDateStr (${state.countdownText})",
+                        text = if (hasActivePlan) {
+                            "Expires $expiryDateStr (${state.countdownText})"
+                        } else {
+                            "Choose a pass below to activate via UPI"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = SunlightTextSecondary
                     )
@@ -112,13 +102,13 @@ fun PlanReferScreen(
             }
         }
 
-        // 2. 24-Hour Daily Pass — ₹10
+        // 2. ₹10 / 24-Hour Pass
         item {
-            MinimalPassCard(
-                title = strings.dailyPassTitle,
-                price = strings.dailyPassPrice,
-                description = strings.dailyPassDesc,
-                buttonText = "${strings.payViaUpiBtn} • ${strings.dailyPassPrice}",
+            UpiPassCard(
+                title = "24-Hour Pass",
+                price = "₹10",
+                description = "Full auto-accept access for 24 hours",
+                buttonText = "Pay ₹10 via UPI",
                 isPrimary = false,
                 testTag = "pay_upi_daily_10_button",
                 onPayClick = {
@@ -128,13 +118,13 @@ fun PlanReferScreen(
             )
         }
 
-        // 3. 30-Day Pro Pass — ₹99
+        // 3. ₹99 / 30-Day Pro Pass
         item {
-            MinimalPassCard(
-                title = strings.proPassTitle,
-                price = strings.proPassPrice,
-                description = strings.proPassDesc,
-                buttonText = "${strings.payViaUpiBtn} • ${strings.proPassPrice}",
+            UpiPassCard(
+                title = "30-Day Pro Pass",
+                price = "₹99",
+                description = "Unlimited auto-accept access for 30 days",
+                buttonText = "Pay ₹99 via UPI",
                 isPrimary = true,
                 testTag = "pay_upi_pro_99_button",
                 onPayClick = {
@@ -143,114 +133,11 @@ fun PlanReferScreen(
                 }
             )
         }
-
-        // 4. Minimal Referral Reward Card
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("referral_reward_card"),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
-                border = BorderStroke(1.dp, CockpitStroke)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = strings.referralCardTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = SunlightTextPrimary
-                    )
-                    Text(
-                        text = strings.referralCardSubtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SunlightTextMuted
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CockpitCardElevated)
-                            .border(1.dp, CockpitStroke, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = strings.yourReferralCodeLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = SunlightTextMuted
-                            )
-                            Text(
-                                text = state.userProfile.referralCode,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 20.sp,
-                                color = SunlightTextPrimary
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                copyReferralCode(
-                                    context = context,
-                                    code = state.userProfile.referralCode,
-                                    toastMsg = strings.codeCopiedToast
-                                )
-                            },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("copy_referral_code_button"),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, CockpitStroke),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SunlightTextPrimary)
-                        ) {
-                            Text(
-                                text = strings.copyCodeBtn,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = {
-                            shareReferralOnWhatsApp(
-                                context = context,
-                                code = state.userProfile.referralCode,
-                                language = state.language
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("share_whatsapp_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SunlightTextPrimary,
-                            contentColor = ObsidianBg
-                        )
-                    ) {
-                        Text(
-                            text = strings.shareWhatsAppBtn,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
 @Composable
-private fun MinimalPassCard(
+private fun UpiPassCard(
     title: String,
     price: String,
     description: String,
@@ -261,7 +148,7 @@ private fun MinimalPassCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
         border = BorderStroke(
             width = if (isPrimary) 1.5.dp else 1.dp,
@@ -271,8 +158,8 @@ private fun MinimalPassCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -304,7 +191,7 @@ private fun MinimalPassCard(
                 onClick = onPayClick,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .height(52.dp)
                     .testTag(testTag),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -322,42 +209,6 @@ private fun MinimalPassCard(
     }
 }
 
-private fun copyReferralCode(context: Context, code: String, toastMsg: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    clipboard?.setPrimaryClip(ClipData.newPlainText("Referral Code", code))
-    Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-}
-
-private fun shareReferralOnWhatsApp(context: Context, code: String, language: AppLanguage) {
-    val shareMessage = if (language == AppLanguage.TELUGU) {
-        "అన్నా, నేను ఆటో మరియు డెలివరీ బాడుగ లెక్క కోసం కో-పైలట్ యాప్ వాడుతున్నాను. నా కోడ్ $code వాడితే మన ఇద్దరికీ 3 రోజులు ఫ్రీ పాస్ వస్తుంది!"
-    } else {
-        "Join me on Ride Profit Co-Pilot. Use my referral code $code to get 3 Days Free Pass!"
-    }
-
-    val whatsappIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        setPackage("com.whatsapp")
-        putExtra(Intent.EXTRA_TEXT, shareMessage)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-
-    try {
-        context.startActivity(whatsappIntent)
-    } catch (_: Exception) {
-        val chooser = Intent.createChooser(
-            Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, shareMessage)
-            },
-            "Share Referral Code"
-        ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(chooser)
-    }
-}
-
 private fun launchUpiPayment(context: Context, amountRupees: Int, planType: String) {
     try {
         val uri = Uri.parse(
@@ -366,10 +217,8 @@ private fun launchUpiPayment(context: Context, amountRupees: Int, planType: Stri
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (intent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(intent)
-        }
+        context.startActivity(intent)
     } catch (_: Exception) {
-        // Fallback handled by state update
+        Toast.makeText(context, "No UPI app found on device", Toast.LENGTH_SHORT).show()
     }
 }

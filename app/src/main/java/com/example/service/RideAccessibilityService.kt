@@ -20,7 +20,6 @@ import com.example.data.CoPilotRepository
 import com.example.data.EngineMode
 import com.example.data.GigPlatform
 import com.example.data.RideLogEntity
-import com.example.data.ZoneType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -40,12 +39,9 @@ import kotlin.math.min
 import kotlin.random.Random
 
 private data class Rules(
-    val minFare: Int = 120,
-    val minRatePerKm: Int = 13,
-    val maxPickupKm: Float = 1.5f,
-    val dailyLimit: Int = 25,
+    val minFare: Int = CoPilotRepository.DEFAULT_MIN_PAYOUT,
     val voiceEnabled: Boolean = true,
-    val mode: EngineMode = EngineMode.SAFE_COPILOT
+    val mode: EngineMode = EngineMode.TURBO_AUTO_ACCEPT
 )
 
 private class ScreenScan(
@@ -66,11 +62,9 @@ class RideAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var voiceAnnouncer: VoiceAnnouncer? = null
-    private var pill: AccessibilityPill? = null
     private lateinit var prefs: SharedPreferences
 
     @Volatile private var rules = Rules()
-    @Volatile private var blockedZones: List<String> = emptyList()
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         rules = loadRules()
     }
@@ -92,23 +86,7 @@ class RideAccessibilityService : AccessibilityService() {
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         rules = loadRules()
         voiceAnnouncer = VoiceAnnouncer(applicationContext)
-        pill = AccessibilityPill(this)
         syncConfigFromPrefs(applicationContext)
-
-        // Use the zones the driver actually set in the Rules screen.
-        scope.launch {
-            try {
-                AppDatabase.getInstance(applicationContext).coPilotDao().observeZoneTags().collect { tags ->
-                    blockedZones = tags
-                        .filter { it.zoneType == ZoneType.BLOCKED.name && it.name.isNotBlank() }
-                        .map { it.name }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "zone observer failed: ${e.message}")
-            }
-        }
     }
 
     // ---------------------------------------------------------------- events
@@ -120,13 +98,12 @@ class RideAccessibilityService : AccessibilityService() {
             e.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) return
         val pkg = e.packageName?.toString() ?: return
-        if (pkg !in activePackageNames || isPausedFor(pkg)) return
+        if (pkg !in activePackageNames) return
 
         val now = SystemClock.uptimeMillis()
         if (now - lastScanStartMs >= MIN_SCAN_GAP_MS) {
             requestScan(pkg)
         } else {
-            // Burst of events: scan once more after it settles so the final popup state is never missed.
             trailingPkg = pkg
             mainHandler.removeCallbacks(trailingScan)
             mainHandler.postDelayed(trailingScan, MIN_SCAN_GAP_MS)
@@ -164,7 +141,7 @@ class RideAccessibilityService : AccessibilityService() {
         var acceptNode: AccessibilityNodeInfo? = null
         var tapOwnsNode = false
         try {
-            if (!hasAcceptCandidate(root)) return          // cheap gate: no Accept button = no popup
+            if (!hasAcceptCandidate(root)) return
 
             val scan = collectScreen(root)
             acceptNode = scan.acceptNode
@@ -177,30 +154,20 @@ class RideAccessibilityService : AccessibilityService() {
             lastSignature = signature
             lastSignatureAtMs = now
 
-            val r = rules
+            if (card.confidence == ReadConfidence.UNREADABLE) return
+
+            val effectiveMinFare = liveMinFareOverride ?: rules.minFare
             val rate = card.trueRatePerKm
-            val rateInt = rate.toInt()
+            val isMatch = card.fareRupees >= effectiveMinFare
 
-            val status = when {
-                card.confidence == ReadConfidence.UNREADABLE -> "UNREADABLE"
-                blockedZones.any { card.dropLocationText.contains(it, ignoreCase = true) } -> "SKIPPED_DEAD_ZONE"
-                (card.pickupKm ?: 0f) > r.maxPickupKm -> "SKIPPED_FAR_PICKUP"
-                card.fareRupees < r.minFare -> "SKIPPED_LOW_PAYOUT"
-                rate < r.minRatePerKm -> "SKIPPED_LOW_RATE"
-                else -> "MATCH"
-            }
-            val isMatch = status == "MATCH"
-
-            // Auto-tap only for a fully, explicitly read ride, a tap-style button, and under the daily cap.
             val tapNode = scan.acceptNode.takeIf {
                 isMatch &&
-                    r.mode == EngineMode.TURBO_AUTO_ACCEPT &&
+                    rules.mode == EngineMode.TURBO_AUTO_ACCEPT &&
                     card.confidence == ReadConfidence.FULL &&
-                    !card.isSwipeToAccept &&
-                    todayAutoCount() < r.dailyLimit
+                    !card.isSwipeToAccept
             }
 
-            // 1) Start the tap FIRST. Everything else (pill, voice, DB) happens while its short delay runs.
+            // 1) Start humanized auto-tap immediately.
             val tapJob = tapNode?.let { node ->
                 tapOwnsNode = true
                 scope.async {
@@ -209,43 +176,16 @@ class RideAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // 2) Pill
-            val pillText = when (status) {
-                "UNREADABLE" -> "COULDN'T READ RIDE — DECIDE YOURSELF"
-                "SKIPPED_DEAD_ZONE" -> "SKIP — DEAD ZONE"
-                "SKIPPED_FAR_PICKUP" -> "SKIP — FAR PICKUP"
-                "SKIPPED_LOW_PAYOUT", "SKIPPED_LOW_RATE" -> "SKIP — LOW ₹/KM (₹$rateInt)"
-                else -> when {
-                    tapJob != null -> "ACCEPTING ₹${card.fareRupees} (₹$rateInt/km)"
-                    card.confidence == ReadConfidence.GUESSED -> "UNVERIFIED ₹${card.fareRupees} (₹$rateInt/km) — CHECK"
-                    card.isSwipeToAccept -> "GOOD ₹${card.fareRupees} (₹$rateInt/km) — SWIPE"
-                    else -> "GOOD ₹${card.fareRupees} (₹$rateInt/km) — TAP ACCEPT"
-                }
-            }
-            val positive: Boolean? = when {
-                status == "UNREADABLE" || card.confidence == ReadConfidence.GUESSED -> null
-                else -> isMatch
-            }
-            pill?.show(pillText, positive)
-
-            if (status == "UNREADABLE") return
-
-            // 3) Wait for the tap result (if any) and record honestly what happened.
+            // 2) Await tap result and log the real ride outcome.
             val tapped: Boolean? = tapJob?.await()
-            if (tapped == false) {
-                pill?.show("TAP FAILED — TAP ACCEPT NOW", true)
-            }
             val accepted = tapped == true
-            if (accepted) onAutoAccepted(card)
+            if (accepted) onAutoAccepted()
 
             val code = when {
                 accepted -> "AUTO_ACCEPTED"
                 isMatch -> "SAFE_ALERT_MATCH"
-                else -> status
+                else -> "SKIPPED_LOW_PAYOUT"
             }
-            val estimatedFuelSaved = if (!isMatch) {
-                ((card.pickupKm ?: 0f) + (card.dropKm ?: 0f) * 0.45f).times(6.5f).toInt().coerceIn(20, 65)
-            } else 0
 
             val log = RideLogEntity(
                 platformId = platform.id,
@@ -256,19 +196,18 @@ class RideAccessibilityService : AccessibilityService() {
                 dropZoneName = card.dropLocationText.ifBlank { "—" },
                 accepted = accepted,
                 statusCode = code,
-                fuelSavedRupees = estimatedFuelSaved,
+                fuelSavedRupees = 0,
                 timestampMillis = System.currentTimeMillis()
             )
 
-            // Voice only for fully-read rides (never speak a guess as fact).
+            // 3) Instant voice feedback for fully parsed rides.
             if (card.confidence == ReadConfidence.FULL) {
-                val voiceMode = if (accepted) EngineMode.TURBO_AUTO_ACCEPT else EngineMode.SAFE_COPILOT
                 voiceAnnouncer?.announceRideDecision(
                     log = log.copy(accepted = accepted || isMatch),
-                    mode = voiceMode,
-                    enabled = r.voiceEnabled
+                    enabled = rules.voiceEnabled
                 )
             }
+
             try {
                 AppDatabase.getInstance(applicationContext).coPilotDao().insertRideLog(log)
             } catch (e: CancellationException) {
@@ -281,23 +220,15 @@ class RideAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun onAutoAccepted(card: ParsedRideCard) {
-        val edit = prefs.edit()
+    private fun onAutoAccepted() {
+        prefs.edit()
             .putString(KEY_AUTO_DATE, dayKey())
             .putInt(CoPilotRepository.KEY_TODAY_AUTO_ACCEPTS, todayAutoCount() + 1)
-            .putInt(CoPilotRepository.KEY_CONSECUTIVE_SKIPS, 0)
-            .putBoolean(CoPilotRepository.KEY_COOLDOWN_PAUSED, false)   // old cooldown deadlock is gone
-        if (autoPauseOtherApps) {
-            pausedByAcceptedPackage = card.packageName
-            pausedAtMs = SystemClock.elapsedRealtime()
-            edit.putString(CoPilotRepository.KEY_ACTIVE_TRIP_PLATFORM, card.platform.id)
-        }
-        edit.apply()
+            .apply()
     }
 
     // --------------------------------------------------------- screen reading
 
-    /** The popup may live in an overlay window of the driver app, not the "active" window. */
     private fun findRootFor(pkg: String): AccessibilityNodeInfo? {
         val active = rootInActiveWindow
         if (active != null) {
@@ -349,9 +280,8 @@ class RideAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------------- clicking
 
-    /** Prefer a real click action on the button (fast, exact); fall back to the humanized gesture. */
     private fun clickAccept(node: AccessibilityNodeInfo): Boolean {
-        if (!node.refresh()) return false   // popup already gone
+        if (!node.refresh()) return false
         var target: AccessibilityNodeInfo? = node
         var hops = 0
         while (target != null && !target.isClickable && hops < 4) {
@@ -406,20 +336,16 @@ class RideAccessibilityService : AccessibilityService() {
     // ---------------------------------------------------------------- helpers
 
     private fun loadRules(): Rules {
-        val modeName = prefs.getString(CoPilotRepository.KEY_ENGINE_MODE, EngineMode.SAFE_COPILOT.name)
+        val modeName = prefs.getString(CoPilotRepository.KEY_ENGINE_MODE, EngineMode.TURBO_AUTO_ACCEPT.name)
         return Rules(
-            minFare = prefs.getInt(CoPilotRepository.KEY_MIN_PAYOUT, 120),
-            minRatePerKm = prefs.getInt(CoPilotRepository.KEY_MIN_RATE_KM, 13),
-            maxPickupKm = prefs.getFloat(CoPilotRepository.KEY_MAX_PICKUP_KM, 1.5f),
-            dailyLimit = prefs.getInt(CoPilotRepository.KEY_DAILY_AUTO_LIMIT, 25),
+            minFare = prefs.getInt(CoPilotRepository.KEY_MIN_PAYOUT, CoPilotRepository.DEFAULT_MIN_PAYOUT),
             voiceEnabled = prefs.getBoolean(CoPilotRepository.KEY_TTS_ENABLED, true),
-            mode = runCatching { EngineMode.valueOf(modeName ?: "") }.getOrDefault(EngineMode.SAFE_COPILOT)
+            mode = runCatching { EngineMode.valueOf(modeName ?: "") }.getOrDefault(EngineMode.TURBO_AUTO_ACCEPT)
         )
     }
 
     private fun dayKey(): String = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
 
-    /** Daily counter that actually resets each day. */
     private fun todayAutoCount(): Int {
         val today = dayKey()
         if (prefs.getString(KEY_AUTO_DATE, "") != today) {
@@ -430,16 +356,6 @@ class RideAccessibilityService : AccessibilityService() {
         return prefs.getInt(CoPilotRepository.KEY_TODAY_AUTO_ACCEPTS, 0)
     }
 
-    private fun isPausedFor(pkg: String): Boolean {
-        val p = pausedByAcceptedPackage ?: return false
-        if (!autoPauseOtherApps || p == pkg) return false
-        if (SystemClock.elapsedRealtime() - pausedAtMs > AUTO_PAUSE_MAX_MS) {
-            pausedByAcceptedPackage = null   // safety net so a forgotten pause can't last forever
-            return false
-        }
-        return true
-    }
-
     @Suppress("DEPRECATION")
     private fun recycleCompat(node: AccessibilityNodeInfo?) {
         if (node != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -447,7 +363,6 @@ class RideAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Debug builds only: saves the text the parser saw, so we can tune it per app from real popups. */
     private fun maybeDump(pkg: String, lines: List<String>, tag: String) {
         if (!BuildConfig.DEBUG) return
         val now = SystemClock.uptimeMillis()
@@ -466,7 +381,6 @@ class RideAccessibilityService : AccessibilityService() {
         isServiceActive = false
         runCatching { prefs.unregisterOnSharedPreferenceChangeListener(prefsListener) }
         mainHandler.removeCallbacksAndMessages(null)
-        pill?.remove()
         voiceAnnouncer?.shutdown()
         scope.cancel()
         workerDispatcher.close()
@@ -489,28 +403,34 @@ class RideAccessibilityService : AccessibilityService() {
         private const val MAX_NODES = 300
         private const val MAX_DEPTH = 25
         private const val DEDUPE_MS = 3000L
-        private const val AUTO_PAUSE_MAX_MS = 60L * 60L * 1000L
 
         @Volatile var isServiceActive: Boolean = false
             private set
         @Volatile var isEngineRunning: Boolean = false
             private set
+        @Volatile private var liveMinFareOverride: Int? = null
 
         val SUPPORTED_GIG_PACKAGES: Set<String> = GigPlatform.entries.map { it.packageName }.toSet()
 
         @Volatile var activePackageNames: Set<String> = SUPPORTED_GIG_PACKAGES
             private set
-        @Volatile var autoPauseOtherApps: Boolean = true
+        @Volatile var autoPauseOtherApps: Boolean = false
             private set
         @Volatile var pausedByAcceptedPackage: String? = null
             private set
-        @Volatile private var pausedAtMs: Long = 0L
+
+        fun updateMinFare(minFare: Int) {
+            liveMinFareOverride = minFare.coerceIn(
+                CoPilotRepository.MIN_PAYOUT_FLOOR,
+                CoPilotRepository.MAX_PAYOUT_CEIL
+            )
+        }
 
         fun updateActiveBinding(
             engineRunning: Boolean,
             selectedPackages: Set<String>,
-            autoPauseOthers: Boolean,
-            activeTripPackage: String? = pausedByAcceptedPackage
+            autoPauseOthers: Boolean = false,
+            activeTripPackage: String? = null
         ) {
             isEngineRunning = engineRunning
             activePackageNames = selectedPackages
@@ -518,14 +438,13 @@ class RideAccessibilityService : AccessibilityService() {
             pausedByAcceptedPackage = if (engineRunning) activeTripPackage else null
         }
 
-        fun clearAutoPausedTrip() {
-            pausedByAcceptedPackage = null
-        }
-
         fun syncConfigFromPrefs(context: Context) {
             val prefs = context.getSharedPreferences(CoPilotRepository.PREFS_NAME, Context.MODE_PRIVATE)
             isEngineRunning = prefs.getBoolean(CoPilotRepository.KEY_ENGINE_RUNNING, false)
-            autoPauseOtherApps = prefs.getBoolean(CoPilotRepository.KEY_AUTO_PAUSE_OTHERS, true)
+            liveMinFareOverride = prefs.getInt(
+                CoPilotRepository.KEY_MIN_PAYOUT,
+                CoPilotRepository.DEFAULT_MIN_PAYOUT
+            )
             val saved: Set<String>? = try {
                 prefs.getStringSet(CoPilotRepository.KEY_SELECTED_PACKAGE_NAMES, null)?.toSet()
             } catch (_: ClassCastException) {

@@ -12,18 +12,6 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CoPilotDao {
-    @Query("SELECT * FROM zone_tags ORDER BY id ASC")
-    fun observeZoneTags(): Flow<List<ZoneTagEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertZoneTag(tag: ZoneTagEntity): Long
-
-    @Query("DELETE FROM zone_tags WHERE id = :id")
-    suspend fun deleteZoneTagById(id: Long)
-
-    @Query("SELECT COUNT(*) FROM zone_tags")
-    suspend fun getZoneTagsCount(): Int
-
     @Query("SELECT * FROM ride_logs ORDER BY timestampMillis DESC LIMIT 300")
     fun observeRideLogs(): Flow<List<RideLogEntity>>
 
@@ -38,8 +26,8 @@ interface CoPilotDao {
 }
 
 @Database(
-    entities = [ZoneTagEntity::class, RideLogEntity::class],
-    version = 1,
+    entities = [RideLogEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -55,7 +43,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "ride_profit_copilot.db"
-                ).build()
+                )
+                    .fallbackToDestructiveMigration(true)
+                    .build()
                 INSTANCE = instance
                 instance
             }

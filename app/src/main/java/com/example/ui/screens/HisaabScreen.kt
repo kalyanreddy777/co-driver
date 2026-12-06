@@ -28,12 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.AppLanguage
 import com.example.data.GigPlatform
 import com.example.data.RideLogEntity
 import com.example.ui.CoPilotUiState
-import com.example.ui.HisaabFilter
-import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.CockpitCardBg
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitStroke
@@ -48,72 +45,97 @@ import java.util.Locale
 
 @Composable
 fun HisaabScreen(
-    state: CoPilotUiState,
-    strings: AppStrings,
-    onFilterSelected: (HisaabFilter) -> Unit,
-    onSimulateNewRide: () -> Unit,
-    onClearHistory: () -> Unit
+    state: CoPilotUiState
 ) {
-    val acceptedLogs = remember(state.rideLogs) { state.rideLogs.filter { it.accepted } }
-    val skippedLogs = remember(state.rideLogs) { state.rideLogs.filter { !it.accepted } }
-    val totalEarnings = remember(acceptedLogs) { acceptedLogs.sumOf { it.fareRupees } }
-    val totalFuelSaved = remember(skippedLogs) { skippedLogs.sumOf { it.fuelSavedRupees } }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("hisaab_screen_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            .testTag("rides_screen_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Minimalist 3-Column Summary Row
+        // 1. Top Summary Card: Today's Real Profit (₹) & Accepted Rides Count
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("today_profit_summary_card"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
+                border = BorderStroke(1.dp, CockpitStroke)
             ) {
-                MinimalSummaryCard(
-                    modifier = Modifier.weight(1f),
-                    label = strings.acceptedRidesCard,
-                    value = "${acceptedLogs.size}"
-                )
-                MinimalSummaryCard(
-                    modifier = Modifier.weight(1f),
-                    label = strings.estEarningsCard,
-                    value = "₹$totalEarnings"
-                )
-                MinimalSummaryCard(
-                    modifier = Modifier.weight(1f),
-                    label = strings.fuelSavedSubtext,
-                    value = "₹$totalFuelSaved"
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "TODAY'S REAL PROFIT",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SunlightTextMuted
+                        )
+                        Text(
+                            text = "₹${state.todayProfitRupees}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 30.sp,
+                            color = SunlightTextPrimary,
+                            modifier = Modifier.testTag("today_profit_amount")
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "ACCEPTED RIDES",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SunlightTextMuted
+                        )
+                        Text(
+                            text = "${state.todayAcceptedCount}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 30.sp,
+                            color = SunlightTextPrimary,
+                            modifier = Modifier.testTag("today_accepted_count")
+                        )
+                    }
+                }
             }
         }
 
-        // 2. Clean Scrollable List of Today's Activity
-        if (state.rideLogs.isEmpty()) {
+        // 2. Today's Real Ride List or Clean Empty State
+        if (state.todayRideLogs.isEmpty()) {
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("empty_rides_state"),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
                     border = BorderStroke(1.dp, CockpitStroke)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
+                            .padding(28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = strings.emptyLedgerTitle,
+                            text = "No rides recorded today",
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                             color = SunlightTextPrimary,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = strings.emptyLedgerSubtitle,
+                            text = "Accepted and skipped rides will appear here",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SunlightTextMuted,
                             textAlign = TextAlign.Center
@@ -122,74 +144,21 @@ fun HisaabScreen(
                 }
             }
         } else {
-            items(state.rideLogs, key = { it.id }) { log ->
-                MinimalRideLogCard(
-                    log = log,
-                    language = state.language,
-                    strings = strings
-                )
+            items(state.todayRideLogs, key = { it.id }) { log ->
+                RideLogRowCard(log = log)
             }
         }
     }
 }
 
 @Composable
-private fun MinimalSummaryCard(
-    modifier: Modifier = Modifier,
-    label: String,
-    value: String
-) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
-        border = BorderStroke(1.dp, CockpitStroke)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = SunlightTextMuted,
-                maxLines = 1
-            )
-            Text(
-                text = value,
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 20.sp,
-                color = SunlightTextPrimary,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun MinimalRideLogCard(
-    log: RideLogEntity,
-    language: AppLanguage,
-    strings: AppStrings
-) {
-    val platform = GigPlatform.entries.firstOrNull { it.id == log.platformId } ?: GigPlatform.UBER
+private fun RideLogRowCard(log: RideLogEntity) {
+    val platformName = GigPlatform.fromId(log.platformId)?.displayName ?: log.platformId
     val timeFormatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
     val timeString = remember(log.timestampMillis) {
         timeFormatter.format(Date(log.timestampMillis))
     }
-
-    val statusText = when (log.statusCode) {
-        "AUTO_ACCEPTED" -> strings.badgeAutoAccepted
-        "SAFE_ALERT_MATCH" -> strings.badgeSafeAlertMatch
-        "SKIPPED_LOW_RATE" -> strings.badgeSkippedLowRate
-        "SKIPPED_LOW_PAYOUT" -> strings.badgeSkippedLowPayout
-        "SKIPPED_FAR_PICKUP" -> strings.badgeSkippedFarPickup
-        "SKIPPED_DEAD_ZONE" -> strings.badgeSkippedDeadZone
-        else -> if (log.accepted) strings.badgeAutoAccepted else strings.badgeSkippedLowRate
-    }
+    val totalDistanceKm = (log.pickupKm + log.dropKm).coerceAtLeast(0f)
 
     Card(
         modifier = Modifier
@@ -215,7 +184,7 @@ private fun MinimalRideLogCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (language == AppLanguage.TELUGU) platform.teluguName else platform.displayName,
+                        text = platformName,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = SunlightTextPrimary
@@ -232,14 +201,14 @@ private fun MinimalRideLogCard(
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (log.accepted) SunlightTextPrimary else CockpitCardElevated)
                         .border(
-                            1.dp,
-                            if (log.accepted) SunlightTextPrimary else CockpitStroke,
-                            RoundedCornerShape(8.dp)
+                            width = 1.dp,
+                            color = if (log.accepted) SunlightTextPrimary else CockpitStroke,
+                            shape = RoundedCornerShape(8.dp)
                         )
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = statusText,
+                        text = if (log.accepted) "ACCEPTED" else "SKIPPED",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = if (log.accepted) ObsidianBg else SunlightTextSecondary
@@ -252,33 +221,29 @@ private fun MinimalRideLogCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "₹${log.fareRupees}",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 22.sp,
-                        color = SunlightTextPrimary
-                    )
-                    Text(
-                        text = String.format(strings.pickupDropFormat, log.pickupKm, log.dropKm),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SunlightTextMuted
-                    )
-                }
+                Text(
+                    text = "₹${log.fareRupees}",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 22.sp,
+                    color = SunlightTextPrimary
+                )
 
-                Column(horizontalAlignment = Alignment.End) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = String.format("₹%.1f/km", log.trueRatePerKm),
+                        text = String.format(Locale.US, "%.1f km", totalDistanceKm),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SunlightTextSecondary
+                    )
+                    Text(
+                        text = String.format(Locale.US, "₹%.1f/km", log.trueRatePerKm),
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         color = if (log.accepted) SunlightTextPrimary else SunlightTextSecondary
-                    )
-                    Text(
-                        text = log.dropZoneName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SunlightTextMuted
                     )
                 }
             }
