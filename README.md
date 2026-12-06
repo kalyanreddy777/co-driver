@@ -6,9 +6,15 @@ An Android Jetpack Compose co-pilot app for Indian gig-economy ride and delivery
 
 ## Download Mobile App (`.apk`)
 
-This repository is configured with a **GitHub Actions** workflow ([`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)) that automatically compiles the Android application into a downloadable **`app-debug.apk`** on every push to `main`/`master` (or when triggered manually).
+This repository is configured with a **GitHub Actions** workflow ([`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)) that automatically compiles the Android application into a downloadable **`co-driver-debug.apk`** and publishes it to [**GitHub Releases**](https://github.com/kalyanreddy777/co-driver/releases) on every push to `main`/`master` (or when triggered manually).
 
-### Option 1: Download pre-built APK from GitHub Actions
+### Option 1: Direct Download from GitHub Releases (Recommended)
+- **Direct Latest APK Download:** [`co-driver-debug.apk`](https://github.com/kalyanreddy777/co-driver/releases/latest/download/co-driver-debug.apk)
+- **All Releases:** [github.com/kalyanreddy777/co-driver/releases](https://github.com/kalyanreddy777/co-driver/releases)
+
+Download **`co-driver-debug.apk`** directly on your Android phone (Android 7.0 / API 24+) and install it (enable **Install unknown apps** if prompted).
+
+### Option 2: Download pre-built APK from GitHub Actions
 1. Open the [**Actions** tab](https://github.com/kalyanreddy777/co-driver/actions/workflows/build-apk.yml) in this repository.
 2. Click the latest successful **Build Debug APK** workflow run.
 3. Scroll down to **Artifacts** and download **`driver-copilot-debug-apk`**.
@@ -16,7 +22,7 @@ This repository is configured with a **GitHub Actions** workflow ([`.github/work
 
 > **Note:** You can also trigger a fresh cloud build anytime via **Actions → Build Debug APK → Run workflow**.
 
-### Option 2: Build the APK locally
+### Option 3: Build the APK locally
 ```bash
 chmod +x gradlew
 ./gradlew assembleDebug
