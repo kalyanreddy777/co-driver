@@ -97,11 +97,15 @@ class VoiceAnnouncer(context: Context) {
 
     private fun configureNaturalMaleVoice(): Boolean {
         val engine = tts ?: return false
-        val avail = engine.isLanguageAvailable(teluguLocale)
-        val hasNativeTelugu = avail >= TextToSpeech.LANG_AVAILABLE
-        val targetLocale = if (hasNativeTelugu) teluguLocale else indianEnglishLocale
-
-        engine.setLanguage(targetLocale)
+        val result = engine.setLanguage(teluguLocale)
+        val hasNativeTelugu = result != TextToSpeech.LANG_MISSING_DATA &&
+            result != TextToSpeech.LANG_NOT_SUPPORTED
+        val targetLocale = if (hasNativeTelugu) {
+            teluguLocale
+        } else {
+            engine.setLanguage(indianEnglishLocale)
+            indianEnglishLocale
+        }
 
         try {
             val voices = engine.voices

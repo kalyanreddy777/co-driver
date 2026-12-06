@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -7,8 +8,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,9 +20,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -42,19 +49,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.service.SetupHelper
+import com.example.service.SetupState
 import com.example.ui.CoPilotViewModel
+import com.example.ui.SetupChecklist
 import com.example.ui.screens.HisaabScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PlanReferScreen
+import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitStroke
 import com.example.ui.theme.CockpitSurface
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -76,29 +90,45 @@ enum class BottomNavTab(
 }
 
 class MainActivity : ComponentActivity() {
+    private var setupState by mutableStateOf(SetupState())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        setupState = SetupHelper.read(this)
         setContent {
             MyApplicationTheme {
-                RideProfitCoPilotApp()
+                RideProfitCoPilotApp(
+                    setupState = setupState,
+                    onRefreshSetupState = { setupState = SetupHelper.read(this) }
+                )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        setupState = SetupHelper.read(this)
     }
 }
 
 @Composable
 fun RideProfitCoPilotApp(
+    setupState: SetupState = SetupState(),
+    onRefreshSetupState: () -> Unit = {},
     viewModel: CoPilotViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var currentTab by rememberSaveable { mutableStateOf(BottomNavTab.HOME) }
+    var showSetupDialog by rememberSaveable { mutableStateOf(false) }
+    val activity = LocalContext.current as? Activity
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSystemPermissions()
+                onRefreshSetupState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -113,13 +143,19 @@ fun RideProfitCoPilotApp(
         }
     }
 
+    val setupPending = !setupState.accessibilityOn ||
+        !setupState.batteryUnrestricted ||
+        !setupState.notificationsOn
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = ObsidianBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             MinimalTopBar(
-                engineRunning = state.engineRunning
+                engineRunning = state.engineRunning,
+                setupPending = setupPending,
+                onOpenSetup = { showSetupDialog = true }
             )
         },
         bottomBar = {
@@ -195,11 +231,38 @@ fun RideProfitCoPilotApp(
             }
         }
     }
+
+    if (showSetupDialog && activity != null) {
+        Dialog(
+            onDismissRequest = { showSetupDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                SetupChecklist(
+                    state = setupState,
+                    onAccessibility = { SetupHelper.openAccessibilitySettings(activity) },
+                    onAppInfo = { SetupHelper.openAppInfo(activity) },
+                    onBattery = { SetupHelper.requestBatteryUnrestricted(activity) },
+                    onAutostart = { SetupHelper.openAutostart(activity) },
+                    onUnusedApps = { SetupHelper.openUnusedAppSettings(activity) },
+                    onNotifications = { SetupHelper.openNotificationSettings(activity) },
+                    onClose = { showSetupDialog = false }
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun MinimalTopBar(
-    engineRunning: Boolean
+    engineRunning: Boolean,
+    setupPending: Boolean,
+    onOpenSetup: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -228,12 +291,46 @@ private fun MinimalTopBar(
             )
         }
 
-        Text(
-            text = if (engineRunning) "ACTIVE" else "STANDBY",
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            color = if (engineRunning) SunlightTextPrimary else SunlightTextMuted
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = if (engineRunning) "ACTIVE" else "STANDBY",
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = if (engineRunning) SunlightTextPrimary else SunlightTextMuted
+            )
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CockpitCardElevated)
+                    .border(
+                        width = 1.dp,
+                        color = if (setupPending) SunlightTextPrimary else CockpitStroke,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable(onClick = onOpenSetup)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("setup_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Build,
+                    contentDescription = "Setup",
+                    tint = SunlightTextPrimary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Setup",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = 12.sp,
+                    color = SunlightTextPrimary
+                )
+            }
+        }
     }
 }

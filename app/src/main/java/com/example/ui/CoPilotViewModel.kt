@@ -1,13 +1,16 @@
 package com.example.ui
 
 import android.app.Application
-import android.provider.Settings
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CoPilotRepository
 import com.example.data.RideLogEntity
 import com.example.data.UserProfileState
+import com.example.service.EngineKeepAliveService
 import com.example.service.RideAccessibilityService
+import com.example.service.SetupHelper
 import com.example.service.VoiceAnnouncer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,16 +94,23 @@ class CoPilotViewModel @JvmOverloads constructor(
             autoPauseOthers = false,
             activeTripPackage = null
         )
+
+        val ctx = getApplication<Application>()
+        val keepAliveIntent = Intent(ctx, EngineKeepAliveService::class.java)
+        try {
+            if (running) {
+                ContextCompat.startForegroundService(ctx, keepAliveIntent)
+            } else {
+                ctx.stopService(keepAliveIntent)
+            }
+        } catch (_: Exception) {
+            // Accessibility service still runs even if foreground notification cannot start right now.
+        }
     }
 
     fun refreshSystemPermissions() {
         val ctx = getApplication<Application>()
-        val accOk = RideAccessibilityService.isServiceActive || try {
-            Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-                ?.contains(ctx.packageName, ignoreCase = true) == true
-        } catch (_: Exception) {
-            false
-        }
+        val accOk = RideAccessibilityService.isServiceActive || SetupHelper.isAccessibilityEnabled(ctx)
         _accessibilityGranted.value = accOk
         if (!accOk && repository.engineRunning.value) {
             repository.setEngineRunning(false)
