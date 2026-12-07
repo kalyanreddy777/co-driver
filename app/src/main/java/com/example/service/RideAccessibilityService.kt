@@ -3,6 +3,7 @@ package com.example.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Path
 import android.graphics.Rect
@@ -115,7 +116,9 @@ class RideAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
         isServiceActive = true
+        _serviceRunning.value = true
         prefs = applicationContext.getSharedPreferences(CoPilotRepository.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         rules = loadRules()
@@ -275,6 +278,10 @@ class RideAccessibilityService : AccessibilityService() {
     // ------------------------------------------------------------- the brain
 
     private suspend fun scanAndDecide(pkg: String) {
+        if (!isEngineRunning) {
+            Log.d(TAG, "Scanning aborted | reason=engine_is_OFF | package=$pkg")
+            return
+        }
         val platform = GigPlatform.fromPackageName(pkg)
         if (platform == null) {
             _diagnostics.update {
@@ -439,6 +446,11 @@ class RideAccessibilityService : AccessibilityService() {
                 fuelSavedRupees = 0,
                 timestampMillis = System.currentTimeMillis()
             )
+
+            if (!isEngineRunning) {
+                Log.d(TAG, "Decision aborted | reason=engine_stopped_mid_scan | package=$pkg")
+                return
+            }
 
             if (card.confidence != ReadConfidence.UNREADABLE) {
                 voiceAnnouncer?.announceRideDecision(
@@ -733,14 +745,36 @@ class RideAccessibilityService : AccessibilityService() {
         runCatching { File(filesDir, "last_popup_$pkg.txt").writeText("[$tag]\n$body") }
     }
 
+    private fun stopPendingScans() {
+        trailingPkg = null
+        pendingPkg = null
+        mainHandler.removeCallbacks(trailingScan)
+    }
+
     override fun onInterrupt() {
         Log.w(TAG, "RideAccessibilityService interrupted.")
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        isServiceActive = false
+        activeInstance = null
+        _serviceRunning.value = false
+        _engineActive.value = false
+        stopPendingScans()
+        _diagnostics.update {
+            it.copy(serviceConnected = false, engineRunning = false)
+        }
+        Log.w(TAG, "RideAccessibilityService unbound.")
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         isServiceActive = false
+        activeInstance = null
+        _serviceRunning.value = false
+        _engineActive.value = false
         _diagnostics.update {
-            it.copy(serviceConnected = false)
+            it.copy(serviceConnected = false, engineRunning = false)
         }
         runCatching { prefs.unregisterOnSharedPreferenceChangeListener(prefsListener) }
         mainHandler.removeCallbacksAndMessages(null)
@@ -771,6 +805,14 @@ class RideAccessibilityService : AccessibilityService() {
         private val _diagnostics = MutableStateFlow(DiagnosticSnapshot())
         val diagnostics: StateFlow<DiagnosticSnapshot> = _diagnostics.asStateFlow()
 
+        private val _serviceRunning = MutableStateFlow(false)
+        val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
+
+        private val _engineActive = MutableStateFlow(false)
+        val engineActive: StateFlow<Boolean> = _engineActive.asStateFlow()
+
+        @Volatile private var activeInstance: RideAccessibilityService? = null
+
         @Volatile var isServiceActive: Boolean = false
             private set
         @Volatile var isEngineRunning: Boolean = false
@@ -789,7 +831,7 @@ class RideAccessibilityService : AccessibilityService() {
         fun clearDiagnostics() {
             _diagnostics.value = DiagnosticSnapshot(
                 serviceConnected = isServiceActive,
-                engineRunning = isEngineRunning
+                engineRunning = isEngineRunning && isServiceActive
             )
         }
 
@@ -810,10 +852,14 @@ class RideAccessibilityService : AccessibilityService() {
             activePackageNames = selectedPackages + SUPPORTED_GIG_PACKAGES
             autoPauseOtherApps = autoPauseOthers
             pausedByAcceptedPackage = if (engineRunning) activeTripPackage else null
+            if (!engineRunning) {
+                activeInstance?.stopPendingScans()
+            }
+            _engineActive.value = engineRunning && isServiceActive
             _diagnostics.update {
                 it.copy(
                     serviceConnected = isServiceActive,
-                    engineRunning = engineRunning
+                    engineRunning = engineRunning && isServiceActive
                 )
             }
         }
@@ -836,10 +882,11 @@ class RideAccessibilityService : AccessibilityService() {
             } else {
                 saved + SUPPORTED_GIG_PACKAGES
             }
+            _engineActive.value = isEngineRunning && isServiceActive
             _diagnostics.update {
                 it.copy(
                     serviceConnected = isServiceActive,
-                    engineRunning = isEngineRunning
+                    engineRunning = isEngineRunning && isServiceActive
                 )
             }
         }

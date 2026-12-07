@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,10 +11,24 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 
+enum class BackgroundRunStatus {
+    ENABLED,
+    RESTRICTED,
+    UNVERIFIABLE
+}
+
+enum class UnusedAppStatus {
+    EXEMPTED,
+    PAUSED_IF_UNUSED,
+    UNVERIFIABLE
+}
+
 data class SetupState(
     val accessibilityOn: Boolean = false,
     val batteryUnrestricted: Boolean = false,
     val notificationsOn: Boolean = false,
+    val backgroundRunStatus: BackgroundRunStatus = BackgroundRunStatus.UNVERIFIABLE,
+    val unusedAppStatus: UnusedAppStatus = UnusedAppStatus.UNVERIFIABLE,
     val needsRestrictedSettingsHint: Boolean = Build.VERSION.SDK_INT >= 33
 )
 
@@ -21,10 +36,13 @@ object SetupHelper {
 
     fun read(ctx: Context): SetupState {
         val pm = ctx.getSystemService(PowerManager::class.java)
+        val batteryOk = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
         return SetupState(
             accessibilityOn = isAccessibilityEnabled(ctx),
-            batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true,
-            notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+            batteryUnrestricted = batteryOk,
+            notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled(),
+            backgroundRunStatus = checkBackgroundRunStatus(ctx, batteryOk),
+            unusedAppStatus = checkUnusedAppStatus(ctx)
         )
     }
 
@@ -35,6 +53,36 @@ object SetupHelper {
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    }
+
+    fun checkBackgroundRunStatus(ctx: Context, batteryUnrestricted: Boolean): BackgroundRunStatus {
+        val am = ctx.getSystemService(ActivityManager::class.java)
+        val isRestricted = try {
+            am?.isBackgroundRestricted == true
+        } catch (_: Exception) {
+            false
+        }
+        if (isRestricted) return BackgroundRunStatus.RESTRICTED
+
+        // Only stock-like devices without a proprietary OEM autostart list can be fully verified via standard APIs.
+        return if (oemAutostartCandidates().isEmpty()) {
+            if (batteryUnrestricted) BackgroundRunStatus.ENABLED else BackgroundRunStatus.RESTRICTED
+        } else {
+            // Public Android APIs cannot read proprietary OEM autostart switches (MIUI/ColorOS/OriginOS/EMUI/etc.).
+            BackgroundRunStatus.UNVERIFIABLE
+        }
+    }
+
+    fun checkUnusedAppStatus(ctx: Context): UnusedAppStatus {
+        return try {
+            if (ctx.packageManager.isAutoRevokeWhitelisted) {
+                UnusedAppStatus.EXEMPTED
+            } else {
+                UnusedAppStatus.PAUSED_IF_UNUSED
+            }
+        } catch (_: Exception) {
+            UnusedAppStatus.UNVERIFIABLE
+        }
     }
 
     fun openAccessibilitySettings(a: Activity) =
@@ -74,8 +122,15 @@ object SetupHelper {
 
     /** Opens the brand's Autostart / background-run screen. Falls back to App info. */
     fun openAutostart(a: Activity) {
+        for ((pkg, cls) in oemAutostartCandidates()) {
+            if (launch(a, Intent().setComponent(ComponentName(pkg, cls)))) return
+        }
+        openAppInfo(a)
+    }
+
+    private fun oemAutostartCandidates(): List<Pair<String, String>> {
         val maker = (Build.MANUFACTURER + " " + Build.BRAND).lowercase()
-        val candidates: List<Pair<String, String>> = when {
+        return when {
             "xiaomi" in maker || "redmi" in maker || "poco" in maker -> listOf(
                 "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity"
             )
@@ -106,10 +161,6 @@ object SetupHelper {
             )
             else -> emptyList()
         }
-        for ((pkg, cls) in candidates) {
-            if (launch(a, Intent().setComponent(ComponentName(pkg, cls)))) return
-        }
-        openAppInfo(a)
     }
 
     // Package visibility on Android 11+ makes resolveActivity() unreliable for other apps, so just try it.

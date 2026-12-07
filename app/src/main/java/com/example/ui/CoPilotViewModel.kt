@@ -64,9 +64,11 @@ class CoPilotViewModel @JvmOverloads constructor(
         repository.rideLogs,
         repository.userProfile,
         _countdownText,
-        RideAccessibilityService.diagnostics
+        RideAccessibilityService.diagnostics,
+        RideAccessibilityService.serviceRunning,
+        RideAccessibilityService.engineActive
     ) { args: Array<Any?> ->
-        val running = args[0] as Boolean
+        val prefRunning = args[0] as Boolean
         val minPayout = args[1] as Int
         val accGranted = args[2] as Boolean
         @Suppress("UNCHECKED_CAST")
@@ -74,15 +76,18 @@ class CoPilotViewModel @JvmOverloads constructor(
         val profile = args[4] as UserProfileState
         val countdown = args[5] as String
         val diagnostic = args[6] as DiagnosticSnapshot
+        val serviceConnected = args[7] as Boolean
+        val serviceEngineActive = args[8] as Boolean
 
+        val actualEngineRunning = prefRunning && serviceEngineActive && serviceConnected && accGranted
         val todayStart = startOfTodayMillis()
         val todayLogs = allLogs.filter { it.timestampMillis >= todayStart }
         val acceptedToday = todayLogs.filter { it.accepted }
 
         CoPilotUiState(
-            engineRunning = running && accGranted,
+            engineRunning = actualEngineRunning,
             minPayoutRupees = minPayout,
-            accessibilityGranted = accGranted,
+            accessibilityGranted = accGranted && serviceConnected,
             todayRideLogs = todayLogs,
             todayProfitRupees = acceptedToday.sumOf { it.fareRupees },
             todayAcceptedCount = acceptedToday.size,
@@ -247,9 +252,9 @@ class CoPilotViewModel @JvmOverloads constructor(
         val ctx = getApplication<Application>()
         val keepAliveIntent = Intent(ctx, EngineKeepAliveService::class.java)
         try {
-            if (running) {
+            if (running && !EngineKeepAliveService.isRunning) {
                 ContextCompat.startForegroundService(ctx, keepAliveIntent)
-            } else {
+            } else if (!running && EngineKeepAliveService.isRunning) {
                 ctx.stopService(keepAliveIntent)
             }
         } catch (_: Exception) {
@@ -259,17 +264,32 @@ class CoPilotViewModel @JvmOverloads constructor(
 
     fun refreshSystemPermissions() {
         val ctx = getApplication<Application>()
-        val accOk = RideAccessibilityService.isServiceActive || SetupHelper.isAccessibilityEnabled(ctx)
-        _accessibilityGranted.value = accOk
-        if (!accOk && repository.engineRunning.value) {
+        val accSettingEnabled = SetupHelper.isAccessibilityEnabled(ctx)
+        _accessibilityGranted.value = accSettingEnabled
+        val serviceBound = RideAccessibilityService.isServiceActive
+        if (!accSettingEnabled && repository.engineRunning.value) {
             repository.setEngineRunning(false)
             syncActiveEngineService(false)
+        } else if (accSettingEnabled && serviceBound && repository.engineRunning.value && !RideAccessibilityService.isEngineRunning) {
+            syncActiveEngineService(true)
         }
     }
 
     fun toggleEngineRunning() {
-        if (!_accessibilityGranted.value) return
-        val next = !repository.engineRunning.value
+        val ctx = getApplication<Application>()
+        val accSettingEnabled = SetupHelper.isAccessibilityEnabled(ctx)
+        _accessibilityGranted.value = accSettingEnabled
+        val serviceBound = RideAccessibilityService.isServiceActive && accSettingEnabled
+        if (!serviceBound) {
+            if (repository.engineRunning.value) {
+                repository.setEngineRunning(false)
+                syncActiveEngineService(false)
+            }
+            return
+        }
+
+        val currentActualRunning = repository.engineRunning.value && RideAccessibilityService.isEngineRunning
+        val next = !currentActualRunning
         repository.setEngineRunning(next)
         syncActiveEngineService(next)
         voiceAnnouncer.announceEngineToggle(next)

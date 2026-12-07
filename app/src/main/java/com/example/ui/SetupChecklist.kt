@@ -22,10 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.service.BackgroundRunStatus
 import com.example.service.SetupState
+import com.example.service.UnusedAppStatus
 import com.example.ui.theme.CockpitCardBg
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitStroke
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SunlightTextMuted
 import com.example.ui.theme.SunlightTextPrimary
@@ -101,17 +105,33 @@ fun SetupChecklist(
                 onClick = onNotifications
             )
 
+            val bgDone = when (state.backgroundRunStatus) {
+                BackgroundRunStatus.ENABLED -> true
+                BackgroundRunStatus.RESTRICTED -> false
+                BackgroundRunStatus.UNVERIFIABLE -> null
+            }
             SetupStepRow(
                 label = "4. Autostart / background run",
-                done = null,
+                done = bgDone,
                 action = "Open",
+                unverifiableHint = if (state.backgroundRunStatus == BackgroundRunStatus.UNVERIFIABLE) {
+                    "Verify in device settings (OEM setting cannot be read by Android)"
+                } else null,
                 onClick = onAutostart
             )
 
+            val unusedDone = when (state.unusedAppStatus) {
+                UnusedAppStatus.EXEMPTED -> true
+                UnusedAppStatus.PAUSED_IF_UNUSED -> false
+                UnusedAppStatus.UNVERIFIABLE -> null
+            }
             SetupStepRow(
                 label = "5. Turn off \"Pause app activity if unused\"",
-                done = null,
+                done = unusedDone,
                 action = "Open",
+                unverifiableHint = if (state.unusedAppStatus == UnusedAppStatus.UNVERIFIABLE) {
+                    "Verify in App info"
+                } else null,
                 onClick = onUnusedApps
             )
 
@@ -144,6 +164,7 @@ private fun SetupStepRow(
     label: String,
     done: Boolean?,
     action: String,
+    unverifiableHint: String? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -156,15 +177,35 @@ private fun SetupStepRow(
             false -> "⬜ "
             null -> "▫️ "
         }
-        Text(
-            text = mark + label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (done == true) SunlightTextSecondary else SunlightTextPrimary,
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 10.dp)
-        )
-        if (done != true) {
+                .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = mark + label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (done == true) SunlightTextSecondary else SunlightTextPrimary
+            )
+            if (!unverifiableHint.isNullOrBlank()) {
+                Text(
+                    text = unverifiableHint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 11.sp,
+                    color = SunlightTextMuted
+                )
+            }
+        }
+        if (done == true) {
+            Text(
+                text = "Enabled",
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = SunlightTextPrimary
+            )
+        } else {
             Button(
                 onClick = onClick,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),

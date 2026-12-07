@@ -497,16 +497,16 @@ private fun EngineToggleControl(
             ) {
                 Icon(
                     imageVector = Icons.Filled.PowerSettingsNew,
-                    contentDescription = if (isRunning) "Stop engine" else "Start engine",
+                    contentDescription = if (isRunning) "Engine running, tap to stop" else "Start engine",
                     tint = if (isRunning) ObsidianBg else SunlightTextPrimary,
                     modifier = Modifier.size(52.dp)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = if (isRunning) "STOP" else "START",
+                    text = if (isRunning) "RUNNING" else "START",
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 24.sp,
+                    fontSize = 20.sp,
                     color = if (isRunning) ObsidianBg else SunlightTextPrimary
                 )
             }
@@ -515,7 +515,7 @@ private fun EngineToggleControl(
         Text(
             text = when {
                 !accessibilityGranted -> "Accessibility Off • Tap START to Enable"
-                isRunning -> "AUTO-ACCEPT RUNNING"
+                isRunning -> "CO-DRIVER ENGINE ACTIVE • TAP TO STOP"
                 else -> "ENGINE STOPPED"
             },
             style = MaterialTheme.typography.titleMedium,

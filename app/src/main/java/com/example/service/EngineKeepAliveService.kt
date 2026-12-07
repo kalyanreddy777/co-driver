@@ -24,13 +24,20 @@ class EngineKeepAliveService : Service() {
             } else {
                 startForeground(NOTIF_ID, notification)
             }
+            isRunning = true
         } catch (_: Exception) {
             // Not allowed right now. The accessibility service keeps running anyway; the user just doesn't
             // get the notification until they open the app again.
+            isRunning = false
             stopSelf()
             return START_NOT_STICKY
         }
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        super.onDestroy()
     }
 
     private fun createChannel() {
@@ -74,5 +81,9 @@ class EngineKeepAliveService : Service() {
     companion object {
         private const val CHANNEL_ID = "copilot_engine_status"
         private const val NOTIF_ID = 1001
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
     }
 }

@@ -61,8 +61,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.service.BackgroundRunStatus
 import com.example.service.SetupHelper
 import com.example.service.SetupState
+import com.example.service.UnusedAppStatus
 import com.example.ui.CoPilotViewModel
 import com.example.ui.SetupChecklist
 import com.example.ui.UpdateAvailableDialog
@@ -148,7 +150,9 @@ fun RideProfitCoPilotApp(
 
     val setupPending = !setupState.accessibilityOn ||
         !setupState.batteryUnrestricted ||
-        !setupState.notificationsOn
+        !setupState.notificationsOn ||
+        setupState.backgroundRunStatus == BackgroundRunStatus.RESTRICTED ||
+        setupState.unusedAppStatus == UnusedAppStatus.PAUSED_IF_UNUSED
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
