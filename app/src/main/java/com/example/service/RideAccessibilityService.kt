@@ -54,6 +54,8 @@ data class DiagnosticSnapshot(
     val fareFound: Boolean? = null,
     val parsedFareRupees: Int? = null,
     val acceptButtonFound: Boolean? = null,
+    val acceptButtonLabel: String = "",
+    val acceptButtonDetails: String = "",
     val lastReason: String = ""
 )
 
@@ -66,6 +68,10 @@ private data class Rules(
 private class ScreenScan(
     val lines: List<String>,
     val acceptNode: AccessibilityNodeInfo?,
+    val acceptLabel: String,
+    val acceptClassName: String,
+    val acceptClickable: Boolean,
+    val acceptBounds: Rect?,
     val swipe: Boolean,
     val visitedNodes: Int
 )
@@ -294,6 +300,8 @@ class RideAccessibilityService : AccessibilityService() {
                     fareFound = false,
                     parsedFareRupees = null,
                     acceptButtonFound = false,
+                    acceptButtonLabel = "",
+                    acceptButtonDetails = "",
                     lastReason = "No accessible window root for $pkg"
                 )
             }
@@ -304,9 +312,15 @@ class RideAccessibilityService : AccessibilityService() {
         var acceptNode: AccessibilityNodeInfo? = null
         var tapOwnsNode = false
         try {
-            val scan = collectScreen(root)
+            val scan = collectScreen(root, pkg)
             acceptNode = scan.acceptNode
             val acceptFound = acceptNode != null
+            val acceptDetails = if (acceptFound && scan.acceptBounds != null) {
+                val shortClass = scan.acceptClassName.substringAfterLast('.').ifBlank { scan.acceptClassName }
+                "$shortClass • clickable=${scan.acceptClickable} • ${scan.acceptBounds.toShortString()}"
+            } else {
+                ""
+            }
             val card = RideCardParser.parse(platform, pkg, scan.lines, scan.swipe)
             val effectiveMinFare = liveMinFareOverride ?: rules.minFare
 
@@ -334,6 +348,8 @@ class RideAccessibilityService : AccessibilityService() {
                     fareFound = fareFound,
                     parsedFareRupees = parsedFare,
                     acceptButtonFound = acceptFound,
+                    acceptButtonLabel = scan.acceptLabel,
+                    acceptButtonDetails = acceptDetails,
                     lastReason = scanReason
                 )
             }
@@ -345,7 +361,8 @@ class RideAccessibilityService : AccessibilityService() {
             Log.i(
                 TAG,
                 "Detection | package=$pkg (${platform.displayName}) | rideScreenDetected=$rideScreenDetected | " +
-                    "acceptFound=$acceptFound | fareFound=$fareFound | parsedFare=${parsedFare ?: "none"} | " +
+                    "acceptFound=$acceptFound | acceptLabel=\"${scan.acceptLabel}\" | acceptInfo=\"$acceptDetails\" | " +
+                    "fareFound=$fareFound | parsedFare=${parsedFare ?: "none"} | " +
                     "minFare=$effectiveMinFare | decision=$decision"
             )
 
@@ -496,9 +513,13 @@ class RideAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun collectScreen(root: AccessibilityNodeInfo): ScreenScan {
+    private fun collectScreen(root: AccessibilityNodeInfo, pkg: String): ScreenScan {
         val lines = ArrayList<String>(48)
         var accept: AccessibilityNodeInfo? = null
+        var acceptLabel = ""
+        var acceptClass = ""
+        var acceptClickable = false
+        var acceptBounds: Rect? = null
         var swipe = false
         var budget = MAX_NODES
         var visited = 0
@@ -520,15 +541,42 @@ class RideAccessibilityService : AccessibilityService() {
                     lines += rawDesc
                 }
 
-                if (RideCardParser.isSwipeLabel(primaryText) ||
+                val matchedSwipe = RideCardParser.isSwipeLabel(primaryText) ||
                     (rawDesc.isNotBlank() && RideCardParser.isSwipeLabel(rawDesc))
-                ) {
+                if (matchedSwipe) {
                     swipe = true
-                } else if (accept == null &&
-                    (RideCardParser.isAcceptLabel(primaryText) ||
-                        (rawDesc.isNotBlank() && RideCardParser.isAcceptLabel(rawDesc)))
-                ) {
-                    accept = node
+                } else if (accept == null) {
+                    val matchedAcceptText = when {
+                        RideCardParser.isAcceptLabel(primaryText) -> primaryText
+                        rawDesc.isNotBlank() && RideCardParser.isAcceptLabel(rawDesc) -> rawDesc
+                        else -> null
+                    }
+                    if (matchedAcceptText != null) {
+                        val clickableNode = resolveClickableButtonNode(node)
+                        if (clickableNode != null) {
+                            val bounds = Rect().also { clickableNode.getBoundsInScreen(it) }
+                            val cls = clickableNode.className?.toString().orEmpty()
+                            accept = clickableNode
+                            acceptLabel = matchedAcceptText
+                            acceptClass = cls
+                            acceptClickable = clickableNode.isClickable
+                            acceptBounds = bounds
+                            Log.i(
+                                TAG,
+                                "AcceptButtonDetected | package=$pkg | text=\"$matchedAcceptText\" | " +
+                                    "class=$cls | clickable=${clickableNode.isClickable} | " +
+                                    "enabled=${clickableNode.isEnabled} | bounds=${bounds.toShortString()}"
+                            )
+                        } else {
+                            val nodeBounds = Rect().also { node.getBoundsInScreen(it) }
+                            Log.d(
+                                TAG,
+                                "IgnoredAcceptText | package=$pkg | text=\"$matchedAcceptText\" | " +
+                                    "class=${node.className} | clickable=${node.isClickable} | " +
+                                    "bounds=${nodeBounds.toShortString()} | reason=no_clickable_button_parent"
+                            )
+                        }
+                    }
                 }
             }
 
@@ -539,7 +587,55 @@ class RideAccessibilityService : AccessibilityService() {
             }
         }
         walk(root, 0)
-        return ScreenScan(lines, accept, swipe, visited)
+        return ScreenScan(
+            lines = lines,
+            acceptNode = accept,
+            acceptLabel = acceptLabel,
+            acceptClassName = acceptClass,
+            acceptClickable = acceptClickable,
+            acceptBounds = acceptBounds,
+            swipe = swipe,
+            visitedNodes = visited
+        )
+    }
+
+    /**
+     * Walks up from [startNode] (text/description leaf) to find an enabled clickable button container
+     * with valid on-screen button bounds. Returns null if no clickable parent exists.
+     */
+    private fun resolveClickableButtonNode(startNode: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = startNode
+        var hops = 0
+        while (current != null && hops <= MAX_BUTTON_PARENT_HOPS) {
+            if (current.isClickable && current.isEnabled) {
+                val bounds = Rect()
+                current.getBoundsInScreen(bounds)
+                if (isValidButtonBounds(bounds)) {
+                    return current
+                }
+            }
+            val parent = current.parent
+            if (current !== startNode) {
+                recycleCompat(current)
+            }
+            current = parent
+            hops++
+        }
+        if (current != null && current !== startNode) {
+            recycleCompat(current)
+        }
+        return null
+    }
+
+    private fun isValidButtonBounds(bounds: Rect): Boolean {
+        val dm = resources.displayMetrics
+        val screenW = dm.widthPixels.coerceAtLeast(1)
+        val screenH = dm.heightPixels.coerceAtLeast(1)
+        val w = bounds.width()
+        val h = bounds.height()
+        if (w < 24 || h < 24) return false
+        if (h > (screenH * 0.40f).toInt()) return false
+        return bounds.right > 0 && bounds.bottom > 0 && bounds.left < screenW && bounds.top < screenH
     }
 
     // --------------------------------------------------------------- clicking
@@ -669,6 +765,7 @@ class RideAccessibilityService : AccessibilityService() {
         private const val MIN_SCAN_GAP_MS = 80L
         private const val MAX_NODES = 1200
         private const val MAX_DEPTH = 40
+        private const val MAX_BUTTON_PARENT_HOPS = 5
         private const val DEDUPE_MS = 3000L
 
         private val _diagnostics = MutableStateFlow(DiagnosticSnapshot())

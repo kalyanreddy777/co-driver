@@ -318,7 +318,11 @@ private fun DiagnosticStatusCard(
         null -> "Not scanned"
     }
     val acceptResultText = when (diagnostic.acceptButtonFound) {
-        true -> "Accept button found"
+        true -> if (diagnostic.acceptButtonLabel.isNotBlank()) {
+            "Found: \"${diagnostic.acceptButtonLabel}\""
+        } else {
+            "Accept button found"
+        }
         false -> "Not found"
         null -> "Not scanned"
     }
@@ -415,6 +419,12 @@ private fun DiagnosticStatusCard(
                 label = "Accept Button",
                 value = acceptResultText
             )
+            if (diagnostic.acceptButtonDetails.isNotBlank()) {
+                DiagnosticRow(
+                    label = "Button Info",
+                    value = diagnostic.acceptButtonDetails
+                )
+            }
             DiagnosticRow(
                 label = "Reason",
                 value = diagnostic.lastReason.ifBlank { "None" }

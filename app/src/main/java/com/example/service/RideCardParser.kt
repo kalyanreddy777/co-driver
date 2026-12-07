@@ -31,12 +31,22 @@ object RideCardParser {
     private val FARE_WORDS = listOf("fare", "earn", "payout", "you get", "cash")
     private val NOT_FARE_WORDS = listOf("bonus", "incentive", "boost", "wallet", "balance", "today", "weekly", "target")
 
-    val ACCEPT_WORDS = listOf("accept", "confirm")
-    private val REJECT_WORDS = listOf("decline", "reject", "skip", "cancel", "ignore")
+    val ACCEPT_WORDS = listOf("accept", "confirm", "అంగీకరించండి")
+    private val NON_ACCEPT_WORDS = listOf(
+        "decline", "reject", "skip", "cancel", "ignore", "close", "dismiss",
+        "accepted", "accepting", "confirmed", "confirming",
+        "auto accept", "auto-accept", "terms", "policy", "privacy", "condition",
+        "తిరస్కరించండి"
+    )
+    private val ENGLISH_ACCEPT_START = Regex("""^(?:tap\s+to\s+)?(?:accept|confirm)\b.*""")
+
+    fun normalizeLabel(text: String): String {
+        return text.trim().replace(Regex("""\s+"""), " ").lowercase()
+    }
 
     fun isSwipeLabel(text: String): Boolean {
         if (text.length > 40) return false
-        val t = text.lowercase()
+        val t = normalizeLabel(text)
         return t.contains("swipe to accept") ||
             t.contains("slide to accept") ||
             t.contains("swipe to confirm") ||
@@ -45,9 +55,17 @@ object RideCardParser {
     }
 
     fun isAcceptLabel(text: String): Boolean {
-        if (text.length > 30 || isSwipeLabel(text)) return false
-        val t = text.lowercase()
-        return ACCEPT_WORDS.any { t.contains(it) } && REJECT_WORDS.none { t.contains(it) }
+        val normalized = normalizeLabel(text)
+        if (normalized.isEmpty() || normalized.length > 36 || isSwipeLabel(normalized)) return false
+        if (NON_ACCEPT_WORDS.any { normalized.contains(it) }) return false
+
+        if (normalized.startsWith("అంగీకరించండి") ||
+            normalized == "రైడ్ అంగీకరించండి" ||
+            normalized == "ఆర్డర్ అంగీకరించండి"
+        ) {
+            return true
+        }
+        return ENGLISH_ACCEPT_START.matches(normalized)
     }
 
     fun parse(platform: GigPlatform, pkg: String, lines: List<String>, swipe: Boolean): ParsedRideCard? {
