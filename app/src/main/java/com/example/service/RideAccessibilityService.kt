@@ -137,12 +137,10 @@ class RideAccessibilityService : AccessibilityService() {
 
     private suspend fun scanAndDecide(pkg: String) {
         val platform = GigPlatform.fromPackageName(pkg) ?: return
-        val root = findRootFor(pkg) ?: return
+        val root = findRideRootFor(pkg) ?: return
         var acceptNode: AccessibilityNodeInfo? = null
         var tapOwnsNode = false
         try {
-            if (!hasAcceptCandidate(root)) return
-
             val scan = collectScreen(root)
             acceptNode = scan.acceptNode
             val card = RideCardParser.parse(platform, pkg, scan.lines, scan.swipe) ?: return
@@ -229,17 +227,33 @@ class RideAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------- screen reading
 
-    private fun findRootFor(pkg: String): AccessibilityNodeInfo? {
-        val active = rootInActiveWindow
-        if (active != null) {
-            if (active.packageName?.toString() == pkg) return active
-            recycleCompat(active)
+    private fun findRideRootFor(pkg: String): AccessibilityNodeInfo? {
+        val candidates = ArrayList<AccessibilityNodeInfo>(4)
+        rootInActiveWindow?.let { active ->
+            if (active.packageName?.toString() == pkg) {
+                candidates += active
+            } else {
+                recycleCompat(active)
+            }
         }
         for (w in windows) {
             val r = w.root ?: continue
-            if (r.packageName?.toString() == pkg) return r
-            recycleCompat(r)
+            if (r.packageName?.toString() == pkg) {
+                candidates += r
+            } else {
+                recycleCompat(r)
+            }
         }
+        for (i in candidates.indices) {
+            val candidate = candidates[i]
+            if (hasAcceptCandidate(candidate)) {
+                for (j in candidates.indices) {
+                    if (j != i) recycleCompat(candidates[j])
+                }
+                return candidate
+            }
+        }
+        candidates.forEach { recycleCompat(it) }
         return null
     }
 

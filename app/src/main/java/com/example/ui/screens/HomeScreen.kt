@@ -37,6 +37,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,6 +62,7 @@ import com.example.ui.theme.SlateStopped
 import com.example.ui.theme.SunlightTextMuted
 import com.example.ui.theme.SunlightTextPrimary
 import com.example.ui.theme.SunlightTextSecondary
+import kotlin.math.roundToInt
 
 private val MIN_FARE_PRESETS = listOf(80, 100, 120, 150, 200)
 
@@ -102,7 +105,7 @@ fun HomeScreen(
                 }
             )
 
-            // 2. Minimum Price Selector (Auto-Accept Min Fare ₹)
+            // 2. Minimum Price Selector (Slider + Fine-Tune + Presets)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -115,7 +118,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -132,13 +135,13 @@ fun HomeScreen(
                         Button(
                             onClick = {
                                 onMinPayoutChanged(
-                                    (state.minPayoutRupees - 10)
+                                    (state.minPayoutRupees - 5)
                                         .coerceAtLeast(CoPilotRepository.MIN_PAYOUT_FLOOR)
                                 )
                             },
                             modifier = Modifier
-                                .width(64.dp)
-                                .height(56.dp)
+                                .width(60.dp)
+                                .height(52.dp)
                                 .testTag("min_fare_minus"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -156,7 +159,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(horizontal = 12.dp)
-                                .height(56.dp)
+                                .height(52.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(CockpitCardElevated)
                                 .border(1.dp, CockpitStroke, RoundedCornerShape(12.dp)),
@@ -175,13 +178,13 @@ fun HomeScreen(
                         Button(
                             onClick = {
                                 onMinPayoutChanged(
-                                    (state.minPayoutRupees + 10)
+                                    (state.minPayoutRupees + 5)
                                         .coerceAtMost(CoPilotRepository.MAX_PAYOUT_CEIL)
                                 )
                             },
                             modifier = Modifier
-                                .width(64.dp)
-                                .height(56.dp)
+                                .width(60.dp)
+                                .height(52.dp)
                                 .testTag("min_fare_plus"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -196,6 +199,51 @@ fun HomeScreen(
                         }
                     }
 
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Slider(
+                            value = state.minPayoutRupees.toFloat(),
+                            onValueChange = { rawValue ->
+                                onMinPayoutChanged(rawValue.roundToInt())
+                            },
+                            valueRange = CoPilotRepository.MIN_PAYOUT_FLOOR.toFloat()..
+                                CoPilotRepository.MAX_PAYOUT_CEIL.toFloat(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("min_fare_slider"),
+                            colors = SliderDefaults.colors(
+                                thumbColor = SunlightTextPrimary,
+                                activeTrackColor = SunlightTextPrimary,
+                                inactiveTrackColor = CockpitStroke
+                            )
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "₹${CoPilotRepository.MIN_PAYOUT_FLOOR}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SunlightTextMuted
+                            )
+                            Text(
+                                text = "Auto-accept rides ≥ ₹${state.minPayoutRupees}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.sp,
+                                color = SunlightTextSecondary
+                            )
+                            Text(
+                                text = "₹${CoPilotRepository.MAX_PAYOUT_CEIL}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SunlightTextMuted
+                            )
+                        }
+                    }
+
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -205,7 +253,7 @@ fun HomeScreen(
                             val isSelected = state.minPayoutRupees == presetAmount
                             Box(
                                 modifier = Modifier
-                                    .height(42.dp)
+                                    .height(40.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isSelected) SunlightTextPrimary else CockpitCardElevated)
                                     .border(

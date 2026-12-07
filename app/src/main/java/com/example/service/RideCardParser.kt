@@ -35,8 +35,13 @@ object RideCardParser {
     private val REJECT_WORDS = listOf("decline", "reject", "skip", "cancel", "ignore")
 
     fun isSwipeLabel(text: String): Boolean {
+        if (text.length > 40) return false
         val t = text.lowercase()
-        return t.contains("swipe") || t.contains("slide to")
+        return t.contains("swipe to accept") ||
+            t.contains("slide to accept") ||
+            t.contains("swipe to confirm") ||
+            t.contains("slide to confirm") ||
+            t.contains("swipe right")
     }
 
     fun isAcceptLabel(text: String): Boolean {
