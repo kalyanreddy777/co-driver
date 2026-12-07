@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,13 +36,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,9 +53,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CoPilotRepository
+import com.example.service.DiagnosticSnapshot
 import com.example.ui.CoPilotUiState
 import com.example.ui.theme.CockpitCardBg
 import com.example.ui.theme.CockpitCardElevated
@@ -62,6 +68,9 @@ import com.example.ui.theme.SlateStopped
 import com.example.ui.theme.SunlightTextMuted
 import com.example.ui.theme.SunlightTextPrimary
 import com.example.ui.theme.SunlightTextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private val MIN_FARE_PRESETS = listOf(80, 100, 120, 150, 200)
@@ -71,7 +80,8 @@ private val MIN_FARE_PRESETS = listOf(80, 100, 120, 150, 200)
 fun HomeScreen(
     state: CoPilotUiState,
     onToggleEngine: () -> Unit,
-    onMinPayoutChanged: (Int) -> Unit
+    onMinPayoutChanged: (Int) -> Unit,
+    onClearDiagnostics: () -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -81,7 +91,7 @@ fun HomeScreen(
             .testTag("home_screen")
     ) {
         val horizontalPad = if (maxWidth > 480.dp) 40.dp else 20.dp
-        val buttonSize = if (maxHeight < 640.dp) 168.dp else 196.dp
+        val buttonSize = if (maxHeight < 640.dp) 160.dp else 184.dp
 
         Column(
             modifier = Modifier
@@ -89,7 +99,7 @@ fun HomeScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = horizontalPad, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterVertically)
+            verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
             // 1. Large START / STOP Engine Button
             EngineToggleControl(
@@ -278,7 +288,169 @@ fun HomeScreen(
                     }
                 }
             }
+
+            // 3. Real-Time Diagnostic Status Section
+            DiagnosticStatusCard(
+                diagnostic = state.diagnostic,
+                onClearLogs = onClearDiagnostics
+            )
         }
+    }
+}
+
+@Composable
+private fun DiagnosticStatusCard(
+    diagnostic: DiagnosticSnapshot,
+    onClearLogs: () -> Unit
+) {
+    val timeFormatter = remember { SimpleDateFormat("hh:mm:ss a", Locale.getDefault()) }
+    val eventTimeText = remember(diagnostic.lastEventTimeMillis) {
+        if (diagnostic.lastEventTimeMillis > 0L) {
+            timeFormatter.format(Date(diagnostic.lastEventTimeMillis))
+        } else {
+            "—"
+        }
+    }
+
+    val fareResultText = when (diagnostic.fareFound) {
+        true -> "Fare found (₹${diagnostic.parsedFareRupees ?: 0})"
+        false -> "Fare not found"
+        null -> "Not scanned"
+    }
+    val acceptResultText = when (diagnostic.acceptButtonFound) {
+        true -> "Accept button found"
+        false -> "Not found"
+        null -> "Not scanned"
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("diagnostic_status_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
+        border = BorderStroke(1.dp, CockpitStroke)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LIVE DIAGNOSTICS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SunlightTextMuted
+                )
+
+                OutlinedButton(
+                    onClick = onClearLogs,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("clear_diagnostic_logs_button"),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, CockpitStroke),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SunlightTextPrimary)
+                ) {
+                    Text(
+                        text = "CLEAR LOGS",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            HorizontalDivider(color = CockpitStroke)
+
+            DiagnosticRow(
+                label = "Accessibility Service",
+                value = if (diagnostic.serviceConnected) "Connected" else "Disconnected"
+            )
+            DiagnosticRow(
+                label = "Engine Status",
+                value = if (diagnostic.engineRunning) "Running" else "Stopped"
+            )
+            DiagnosticRow(
+                label = "Foreground Package",
+                value = diagnostic.detectedPackage.ifBlank { "None" }
+            )
+            DiagnosticRow(
+                label = "Platform",
+                value = diagnostic.recognizedPlatform.ifBlank { "None" }
+            )
+
+            HorizontalDivider(color = CockpitStroke)
+
+            DiagnosticRow(
+                label = "Latest Event",
+                value = if (diagnostic.lastEventReceived) "Event received" else "No event yet"
+            )
+            DiagnosticRow(
+                label = "Event Type",
+                value = diagnostic.lastEventType.ifBlank { "—" }
+            )
+            DiagnosticRow(
+                label = "Event Time",
+                value = eventTimeText
+            )
+
+            HorizontalDivider(color = CockpitStroke)
+
+            DiagnosticRow(
+                label = "Latest Scan",
+                value = if (diagnostic.scanStarted) "Scan started" else "Not started"
+            )
+            DiagnosticRow(
+                label = "Fare Result",
+                value = fareResultText
+            )
+            DiagnosticRow(
+                label = "Accept Button",
+                value = acceptResultText
+            )
+            DiagnosticRow(
+                label = "Reason",
+                value = diagnostic.lastReason.ifBlank { "None" }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 12.sp,
+            color = SunlightTextMuted,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            color = SunlightTextPrimary,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
     }
 }
 

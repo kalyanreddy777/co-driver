@@ -27,6 +27,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -37,6 +41,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
+
+data class DiagnosticSnapshot(
+    val serviceConnected: Boolean = false,
+    val engineRunning: Boolean = false,
+    val detectedPackage: String = "",
+    val recognizedPlatform: String = "",
+    val lastEventReceived: Boolean = false,
+    val lastEventType: String = "",
+    val lastEventTimeMillis: Long = 0L,
+    val scanStarted: Boolean = false,
+    val fareFound: Boolean? = null,
+    val parsedFareRupees: Int? = null,
+    val acceptButtonFound: Boolean? = null,
+    val lastReason: String = ""
+)
 
 private data class Rules(
     val minFare: Int = CoPilotRepository.DEFAULT_MIN_PAYOUT,
@@ -96,6 +115,12 @@ class RideAccessibilityService : AccessibilityService() {
         rules = loadRules()
         voiceAnnouncer = VoiceAnnouncer(applicationContext)
         syncConfigFromPrefs(applicationContext)
+        _diagnostics.update {
+            it.copy(
+                serviceConnected = true,
+                engineRunning = isEngineRunning
+            )
+        }
         Log.i(
             TAG,
             "Accessibility service connected | engineRunning=$isEngineRunning | diagnosticMode=${BuildConfig.DEBUG} | activePackages=$activePackageNames"
@@ -108,10 +133,31 @@ class RideAccessibilityService : AccessibilityService() {
         val e = event ?: return
         val pkg = resolveEventPackage(e)
         val eventName = AccessibilityEvent.eventTypeToString(e.eventType)
+        val nowMs = System.currentTimeMillis()
+
+        // Do not overwrite another app's diagnostic snapshot with Co-Driver's own UI or SystemUI shade events.
+        if (pkg == applicationContext.packageName || pkg == "com.android.systemui") {
+            return
+        }
+
+        val recognized = if (pkg.isNotBlank()) GigPlatform.fromPackageName(pkg) else null
         val isRapidoPkg = pkg.contains("rapido", ignoreCase = true)
 
+        if (pkg.isNotBlank()) {
+            _diagnostics.update { current ->
+                current.copy(
+                    serviceConnected = isServiceActive,
+                    engineRunning = isEngineRunning,
+                    detectedPackage = pkg,
+                    recognizedPlatform = recognized?.displayName ?: "Unrecognized",
+                    lastEventReceived = true,
+                    lastEventType = eventName,
+                    lastEventTimeMillis = nowMs
+                )
+            }
+        }
+
         if (isRapidoPkg) {
-            val recognized = GigPlatform.fromPackageName(pkg)
             Log.i(
                 TAG,
                 "Rapido package detected | package=$pkg | recognizedPlatform=${recognized?.name ?: "UNRECOGNIZED"}"
@@ -125,6 +171,7 @@ class RideAccessibilityService : AccessibilityService() {
         }
 
         if (!isEngineRunning) {
+            _diagnostics.update { it.copy(scanStarted = false, lastReason = "Engine is stopped") }
             Log.w(TAG, "Scanning skipped | reason=engine_is_OFF | package=$pkg | eventType=$eventName")
             return
         }
@@ -135,6 +182,12 @@ class RideAccessibilityService : AccessibilityService() {
         }
 
         if (pkg !in activePackageNames) {
+            _diagnostics.update {
+                it.copy(
+                    scanStarted = false,
+                    lastReason = "Unsupported app: $pkg"
+                )
+            }
             if (isRapidoPkg) {
                 Log.w(
                     TAG,
@@ -146,8 +199,8 @@ class RideAccessibilityService : AccessibilityService() {
             return
         }
 
-        val now = SystemClock.uptimeMillis()
-        if (now - lastScanStartMs >= MIN_SCAN_GAP_MS) {
+        val nowUptime = SystemClock.uptimeMillis()
+        if (nowUptime - lastScanStartMs >= MIN_SCAN_GAP_MS) {
             Log.d(TAG, "Ride-screen scan requested | package=$pkg | eventType=$eventName")
             requestScan(pkg)
         } else {
@@ -199,6 +252,9 @@ class RideAccessibilityService : AccessibilityService() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                _diagnostics.update {
+                    it.copy(lastReason = "Scan error: ${e.message ?: "unknown"}")
+                }
                 Log.w(TAG, "Scan failed | package=$pkg | error=${e.message}")
             } finally {
                 scanInFlight.set(false)
@@ -215,14 +271,32 @@ class RideAccessibilityService : AccessibilityService() {
     private suspend fun scanAndDecide(pkg: String) {
         val platform = GigPlatform.fromPackageName(pkg)
         if (platform == null) {
+            _diagnostics.update {
+                it.copy(scanStarted = false, lastReason = "Unknown platform: $pkg")
+            }
             Log.w(TAG, "Scanning skipped | reason=unknown_platform_package | package=$pkg")
             return
         }
 
+        _diagnostics.update {
+            it.copy(
+                detectedPackage = pkg,
+                recognizedPlatform = platform.displayName,
+                scanStarted = true
+            )
+        }
         Log.i(TAG, "Ride screen scan started | package=$pkg | platform=${platform.displayName}")
 
         val root = findInspectableRootFor(pkg)
         if (root == null) {
+            _diagnostics.update {
+                it.copy(
+                    fareFound = false,
+                    parsedFareRupees = null,
+                    acceptButtonFound = false,
+                    lastReason = "No accessible window root for $pkg"
+                )
+            }
             Log.w(TAG, "Scanning skipped | reason=no_window_root | package=$pkg (${platform.displayName})")
             return
         }
@@ -243,6 +317,25 @@ class RideAccessibilityService : AccessibilityService() {
                 parsedFare == null -> "NO_FARE"
                 parsedFare >= effectiveMinFare -> "ELIGIBLE"
                 else -> "REJECT"
+            }
+
+            val scanReason = when {
+                card == null -> "No fare found on screen (${scan.lines.size} text lines read)"
+                card.confidence == ReadConfidence.UNREADABLE -> "Unreadable ride card"
+                parsedFare != null && parsedFare < effectiveMinFare ->
+                    "Fare ₹$parsedFare below min ₹$effectiveMinFare"
+                BuildConfig.DEBUG -> "Eligible (auto-tap disabled in DEBUG)"
+                else -> ""
+            }
+
+            _diagnostics.update {
+                it.copy(
+                    scanStarted = true,
+                    fareFound = fareFound,
+                    parsedFareRupees = parsedFare,
+                    acceptButtonFound = acceptFound,
+                    lastReason = scanReason
+                )
             }
 
             Log.d(
@@ -358,11 +451,6 @@ class RideAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------- screen reading
 
-    /**
-     * Collects all window roots belonging to [pkg]. Prefers a window that already exposes
-     * an Accept candidate, but still returns the active/first window when none is found yet
-     * so screen text and fare diagnostics are still inspected.
-     */
     private fun findInspectableRootFor(pkg: String): AccessibilityNodeInfo? {
         val candidates = ArrayList<AccessibilityNodeInfo>(4)
         rootInActiveWindow?.let { active ->
@@ -392,7 +480,6 @@ class RideAccessibilityService : AccessibilityService() {
             }
         }
 
-        // No Accept button detected yet — keep the primary window for diagnostic inspection.
         for (j in 1 until candidates.size) {
             recycleCompat(candidates[j])
         }
@@ -556,6 +643,9 @@ class RideAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         isServiceActive = false
+        _diagnostics.update {
+            it.copy(serviceConnected = false)
+        }
         runCatching { prefs.unregisterOnSharedPreferenceChangeListener(prefsListener) }
         mainHandler.removeCallbacksAndMessages(null)
         voiceAnnouncer?.shutdown()
@@ -581,6 +671,9 @@ class RideAccessibilityService : AccessibilityService() {
         private const val MAX_DEPTH = 40
         private const val DEDUPE_MS = 3000L
 
+        private val _diagnostics = MutableStateFlow(DiagnosticSnapshot())
+        val diagnostics: StateFlow<DiagnosticSnapshot> = _diagnostics.asStateFlow()
+
         @Volatile var isServiceActive: Boolean = false
             private set
         @Volatile var isEngineRunning: Boolean = false
@@ -595,6 +688,13 @@ class RideAccessibilityService : AccessibilityService() {
             private set
         @Volatile var pausedByAcceptedPackage: String? = null
             private set
+
+        fun clearDiagnostics() {
+            _diagnostics.value = DiagnosticSnapshot(
+                serviceConnected = isServiceActive,
+                engineRunning = isEngineRunning
+            )
+        }
 
         fun updateMinFare(minFare: Int) {
             liveMinFareOverride = minFare.coerceIn(
@@ -613,6 +713,12 @@ class RideAccessibilityService : AccessibilityService() {
             activePackageNames = selectedPackages + SUPPORTED_GIG_PACKAGES
             autoPauseOtherApps = autoPauseOthers
             pausedByAcceptedPackage = if (engineRunning) activeTripPackage else null
+            _diagnostics.update {
+                it.copy(
+                    serviceConnected = isServiceActive,
+                    engineRunning = engineRunning
+                )
+            }
         }
 
         fun syncConfigFromPrefs(context: Context) {
@@ -632,6 +738,12 @@ class RideAccessibilityService : AccessibilityService() {
                 SUPPORTED_GIG_PACKAGES
             } else {
                 saved + SUPPORTED_GIG_PACKAGES
+            }
+            _diagnostics.update {
+                it.copy(
+                    serviceConnected = isServiceActive,
+                    engineRunning = isEngineRunning
+                )
             }
         }
     }

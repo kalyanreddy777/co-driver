@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.CoPilotRepository
 import com.example.data.RideLogEntity
 import com.example.data.UserProfileState
+import com.example.service.DiagnosticSnapshot
 import com.example.service.EngineKeepAliveService
 import com.example.service.RideAccessibilityService
 import com.example.service.SetupHelper
@@ -31,7 +32,8 @@ data class CoPilotUiState(
     val todayProfitRupees: Int = 0,
     val todayAcceptedCount: Int = 0,
     val userProfile: UserProfileState = UserProfileState(),
-    val countdownText: String = ""
+    val countdownText: String = "",
+    val diagnostic: DiagnosticSnapshot = DiagnosticSnapshot()
 )
 
 class CoPilotViewModel @JvmOverloads constructor(
@@ -50,7 +52,8 @@ class CoPilotViewModel @JvmOverloads constructor(
         _accessibilityGranted,
         repository.rideLogs,
         repository.userProfile,
-        _countdownText
+        _countdownText,
+        RideAccessibilityService.diagnostics
     ) { args: Array<Any?> ->
         val running = args[0] as Boolean
         val minPayout = args[1] as Int
@@ -59,6 +62,7 @@ class CoPilotViewModel @JvmOverloads constructor(
         val allLogs = args[3] as List<RideLogEntity>
         val profile = args[4] as UserProfileState
         val countdown = args[5] as String
+        val diagnostic = args[6] as DiagnosticSnapshot
 
         val todayStart = startOfTodayMillis()
         val todayLogs = allLogs.filter { it.timestampMillis >= todayStart }
@@ -72,7 +76,8 @@ class CoPilotViewModel @JvmOverloads constructor(
             todayProfitRupees = acceptedToday.sumOf { it.fareRupees },
             todayAcceptedCount = acceptedToday.size,
             userProfile = profile,
-            countdownText = countdown
+            countdownText = countdown,
+            diagnostic = diagnostic
         )
     }.stateIn(
         scope = viewModelScope,
@@ -134,6 +139,10 @@ class CoPilotViewModel @JvmOverloads constructor(
     fun activatePass(planType: String) {
         repository.activateSubscriptionPlan(planType)
         voiceAnnouncer.announcePassActivated(isDaily10 = planType == "DAILY_10")
+    }
+
+    fun clearDiagnosticLogs() {
+        RideAccessibilityService.clearDiagnostics()
     }
 
     private fun startOfTodayMillis(): Long {

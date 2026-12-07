@@ -214,7 +214,8 @@ fun RideProfitCoPilotApp(
                     HomeScreen(
                         state = state,
                         onToggleEngine = { viewModel.toggleEngineRunning() },
-                        onMinPayoutChanged = { viewModel.updateMinPayout(it) }
+                        onMinPayoutChanged = { viewModel.updateMinPayout(it) },
+                        onClearDiagnostics = { viewModel.clearDiagnosticLogs() }
                     )
                 }
 
