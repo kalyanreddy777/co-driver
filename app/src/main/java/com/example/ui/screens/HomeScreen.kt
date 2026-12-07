@@ -42,6 +42,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.data.CoPilotRepository
 import com.example.service.DiagnosticSnapshot
 import com.example.ui.CoPilotUiState
@@ -81,6 +84,7 @@ fun HomeScreen(
     state: CoPilotUiState,
     onToggleEngine: () -> Unit,
     onMinPayoutChanged: (Int) -> Unit,
+    onToggleAutoAccept: (Boolean) -> Unit = {},
     onClearDiagnostics: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -286,12 +290,62 @@ fun HomeScreen(
                             }
                         }
                     }
+
+                    HorizontalDivider(color = CockpitStroke)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleAutoAccept(!state.autoAcceptEnabled) }
+                            .padding(vertical = 2.dp)
+                            .testTag("auto_accept_toggle_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Automatic Ride Acceptance",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SunlightTextPrimary
+                            )
+                            Text(
+                                text = when {
+                                    BuildConfig.DEBUG -> "DEBUG build: diagnostic preview only (never taps)"
+                                    state.autoAcceptEnabled -> "Tap Accept when fare ≥ ₹${state.minPayoutRupees}"
+                                    else -> "Off — alert & diagnostics only"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.sp,
+                                color = SunlightTextMuted
+                            )
+                        }
+                        Switch(
+                            checked = state.autoAcceptEnabled,
+                            onCheckedChange = onToggleAutoAccept,
+                            modifier = Modifier.testTag("auto_accept_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianBg,
+                                checkedTrackColor = SunlightTextPrimary,
+                                uncheckedThumbColor = SunlightTextSecondary,
+                                uncheckedTrackColor = CockpitCardElevated
+                            )
+                        )
+                    }
                 }
             }
 
             // 3. Real-Time Diagnostic Status Section
             DiagnosticStatusCard(
                 diagnostic = state.diagnostic,
+                configuredMinFare = state.minPayoutRupees,
+                autoAcceptEnabled = state.autoAcceptEnabled,
                 onClearLogs = onClearDiagnostics
             )
         }
@@ -301,6 +355,8 @@ fun HomeScreen(
 @Composable
 private fun DiagnosticStatusCard(
     diagnostic: DiagnosticSnapshot,
+    configuredMinFare: Int,
+    autoAcceptEnabled: Boolean,
     onClearLogs: () -> Unit
 ) {
     val timeFormatter = remember { SimpleDateFormat("hh:mm:ss a", Locale.getDefault()) }
@@ -312,10 +368,10 @@ private fun DiagnosticStatusCard(
         }
     }
 
-    val fareResultText = when (diagnostic.fareFound) {
-        true -> "Fare found (₹${diagnostic.parsedFareRupees ?: 0})"
-        false -> "Fare not found"
-        null -> "Not scanned"
+    val detectedFareText = if (diagnostic.parsedFareRupees != null) {
+        "₹${diagnostic.parsedFareRupees}"
+    } else {
+        "None"
     }
     val acceptResultText = when (diagnostic.acceptButtonFound) {
         true -> if (diagnostic.acceptButtonLabel.isNotBlank()) {
@@ -412,8 +468,16 @@ private fun DiagnosticStatusCard(
                 value = if (diagnostic.scanStarted) "Scan started" else "Not started"
             )
             DiagnosticRow(
-                label = "Fare Result",
-                value = fareResultText
+                label = "Detected Fare",
+                value = detectedFareText
+            )
+            DiagnosticRow(
+                label = "Configured Min Fare",
+                value = "₹$configuredMinFare"
+            )
+            DiagnosticRow(
+                label = "Fare Eligibility",
+                value = diagnostic.fareEligibility
             )
             DiagnosticRow(
                 label = "Accept Button",
@@ -425,6 +489,14 @@ private fun DiagnosticStatusCard(
                     value = diagnostic.acceptButtonDetails
                 )
             }
+            DiagnosticRow(
+                label = "Auto-Accept",
+                value = if (autoAcceptEnabled) "ON" else "OFF"
+            )
+            DiagnosticRow(
+                label = "Action Result",
+                value = diagnostic.actionResult
+            )
             DiagnosticRow(
                 label = "Reason",
                 value = diagnostic.lastReason.ifBlank { "None" }

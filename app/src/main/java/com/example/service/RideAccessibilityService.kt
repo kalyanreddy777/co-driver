@@ -22,6 +22,7 @@ import com.example.data.EngineMode
 import com.example.data.GigPlatform
 import com.example.data.RideLogEntity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -33,14 +34,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.random.Random
 
 data class DiagnosticSnapshot(
@@ -54,15 +54,20 @@ data class DiagnosticSnapshot(
     val scanStarted: Boolean = false,
     val fareFound: Boolean? = null,
     val parsedFareRupees: Int? = null,
+    val configuredMinFare: Int = CoPilotRepository.DEFAULT_MIN_PAYOUT,
+    val fareEligibility: String = "Not scanned",
     val acceptButtonFound: Boolean? = null,
     val acceptButtonLabel: String = "",
     val acceptButtonDetails: String = "",
+    val autoAcceptEnabled: Boolean = false,
+    val actionResult: String = OfferActionResult.NO_ACTION.label,
     val lastReason: String = ""
 )
 
 private data class Rules(
     val minFare: Int = CoPilotRepository.DEFAULT_MIN_PAYOUT,
     val voiceEnabled: Boolean = true,
+    val autoAcceptEnabled: Boolean = false,
     val mode: EngineMode = EngineMode.TURBO_AUTO_ACCEPT
 )
 
@@ -94,7 +99,11 @@ class RideAccessibilityService : AccessibilityService() {
     @Volatile private var rules = Rules()
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         rules = loadRules()
-        if (key == CoPilotRepository.KEY_ENGINE_RUNNING || key == CoPilotRepository.KEY_SELECTED_PACKAGE_NAMES) {
+        if (key == CoPilotRepository.KEY_ENGINE_RUNNING ||
+            key == CoPilotRepository.KEY_SELECTED_PACKAGE_NAMES ||
+            key == CoPilotRepository.KEY_AUTO_ACCEPT_ENABLED ||
+            key == CoPilotRepository.KEY_MIN_PAYOUT
+        ) {
             syncConfigFromPrefs(applicationContext)
         }
     }
@@ -110,8 +119,7 @@ class RideAccessibilityService : AccessibilityService() {
         }
     }
 
-    @Volatile private var lastSignature = ""
-    @Volatile private var lastSignatureAtMs = 0L
+    @Volatile private var activeOfferFingerprint: String? = null
     @Volatile private var lastDumpAtMs = 0L
 
     override fun onServiceConnected() {
@@ -127,12 +135,14 @@ class RideAccessibilityService : AccessibilityService() {
         _diagnostics.update {
             it.copy(
                 serviceConnected = true,
-                engineRunning = isEngineRunning
+                engineRunning = isEngineRunning,
+                configuredMinFare = liveMinFareOverride ?: rules.minFare,
+                autoAcceptEnabled = isAutoAcceptAllowed()
             )
         }
         Log.i(
             TAG,
-            "Accessibility service connected | engineRunning=$isEngineRunning | diagnosticMode=${BuildConfig.DEBUG} | activePackages=$activePackageNames"
+            "Accessibility service connected | engineRunning=$isEngineRunning | autoAcceptEnabled=${isAutoAcceptAllowed()} | diagnosticMode=${BuildConfig.DEBUG} | activePackages=$activePackageNames"
         )
     }
 
@@ -180,7 +190,13 @@ class RideAccessibilityService : AccessibilityService() {
         }
 
         if (!isEngineRunning) {
-            _diagnostics.update { it.copy(scanStarted = false, lastReason = "Engine is stopped") }
+            _diagnostics.update {
+                it.copy(
+                    scanStarted = false,
+                    actionResult = OfferActionResult.NO_ACTION.label,
+                    lastReason = "Engine is stopped"
+                )
+            }
             Log.w(TAG, "Scanning skipped | reason=engine_is_OFF | package=$pkg | eventType=$eventName")
             return
         }
@@ -194,6 +210,7 @@ class RideAccessibilityService : AccessibilityService() {
             _diagnostics.update {
                 it.copy(
                     scanStarted = false,
+                    actionResult = OfferActionResult.NO_ACTION.label,
                     lastReason = "Unsupported app: $pkg"
                 )
             }
@@ -262,7 +279,10 @@ class RideAccessibilityService : AccessibilityService() {
                 throw e
             } catch (e: Exception) {
                 _diagnostics.update {
-                    it.copy(lastReason = "Scan error: ${e.message ?: "unknown"}")
+                    it.copy(
+                        actionResult = OfferActionResult.NO_ACTION.label,
+                        lastReason = "Scan error: ${e.message ?: "unknown"}"
+                    )
                 }
                 Log.w(TAG, "Scan failed | package=$pkg | error=${e.message}")
             } finally {
@@ -285,30 +305,44 @@ class RideAccessibilityService : AccessibilityService() {
         val platform = GigPlatform.fromPackageName(pkg)
         if (platform == null) {
             _diagnostics.update {
-                it.copy(scanStarted = false, lastReason = "Unknown platform: $pkg")
+                it.copy(
+                    scanStarted = false,
+                    actionResult = OfferActionResult.NO_ACTION.label,
+                    lastReason = "Unknown platform: $pkg"
+                )
             }
             Log.w(TAG, "Scanning skipped | reason=unknown_platform_package | package=$pkg")
             return
         }
 
+        val effectiveMinFare = liveMinFareOverride ?: rules.minFare
+        val autoAcceptOn = isAutoAcceptAllowed()
+
         _diagnostics.update {
             it.copy(
                 detectedPackage = pkg,
                 recognizedPlatform = platform.displayName,
-                scanStarted = true
+                scanStarted = true,
+                configuredMinFare = effectiveMinFare,
+                autoAcceptEnabled = autoAcceptOn
             )
         }
         Log.i(TAG, "Ride screen scan started | package=$pkg | platform=${platform.displayName}")
 
         val root = findInspectableRootFor(pkg)
         if (root == null) {
+            activeOfferFingerprint = null
             _diagnostics.update {
                 it.copy(
                     fareFound = false,
                     parsedFareRupees = null,
+                    configuredMinFare = effectiveMinFare,
+                    fareEligibility = FareEligibility.UNREADABLE.label,
                     acceptButtonFound = false,
                     acceptButtonLabel = "",
                     acceptButtonDetails = "",
+                    autoAcceptEnabled = autoAcceptOn,
+                    actionResult = OfferActionResult.NO_ACTION.label,
                     lastReason = "No accessible window root for $pkg"
                 )
             }
@@ -329,90 +363,124 @@ class RideAccessibilityService : AccessibilityService() {
                 ""
             }
             val card = RideCardParser.parse(platform, pkg, scan.lines, scan.swipe)
-            val effectiveMinFare = liveMinFareOverride ?: rules.minFare
 
             val fareFound = card != null
             val parsedFare = card?.fareRupees
             val rideScreenDetected = acceptFound || fareFound
-            val decision = when {
-                parsedFare == null -> "NO_FARE"
-                parsedFare >= effectiveMinFare -> "ELIGIBLE"
-                else -> "REJECT"
-            }
-
-            val scanReason = when {
-                card == null -> "No fare found on screen (${scan.lines.size} text lines read)"
-                card.confidence == ReadConfidence.UNREADABLE -> "Unreadable ride card"
-                parsedFare != null && parsedFare < effectiveMinFare ->
-                    "Fare ₹$parsedFare below min ₹$effectiveMinFare"
-                BuildConfig.DEBUG -> "Eligible (auto-tap disabled in DEBUG)"
-                else -> ""
-            }
-
-            _diagnostics.update {
-                it.copy(
-                    scanStarted = true,
-                    fareFound = fareFound,
-                    parsedFareRupees = parsedFare,
-                    acceptButtonFound = acceptFound,
-                    acceptButtonLabel = scan.acceptLabel,
-                    acceptButtonDetails = acceptDetails,
-                    lastReason = scanReason
-                )
-            }
 
             Log.d(
                 TAG,
                 "ExtractedText | package=$pkg | visitedNodes=${scan.visitedNodes} | lines=${scan.lines.size} | text=${scan.lines.joinToString(" || ")}"
             )
+
+            // Reset active offer tracking once the ride offer disappears from screen.
+            if (!rideScreenDetected) {
+                activeOfferFingerprint = null
+                _diagnostics.update {
+                    it.copy(
+                        scanStarted = true,
+                        fareFound = false,
+                        parsedFareRupees = null,
+                        configuredMinFare = effectiveMinFare,
+                        fareEligibility = "Not scanned",
+                        acceptButtonFound = false,
+                        acceptButtonLabel = "",
+                        acceptButtonDetails = "",
+                        autoAcceptEnabled = autoAcceptOn,
+                        actionResult = OfferActionResult.NO_ACTION.label,
+                        lastReason = "No ride offer on screen — No action taken."
+                    )
+                }
+                Log.d(TAG, "Decision skipped | reason=no_ride_offer_on_screen | package=$pkg")
+                return
+            }
+
+            val fingerprint = if (card != null) {
+                AutoAcceptEvaluator.buildOfferFingerprint(
+                    packageName = pkg,
+                    fareRupees = card.fareRupees,
+                    dropText = card.dropLocationText,
+                    acceptLabel = scan.acceptLabel,
+                    lines = scan.lines
+                )
+            } else {
+                ""
+            }
+
+            val evaluation = AutoAcceptEvaluator.evaluate(
+                fareRupees = parsedFare,
+                minFare = effectiveMinFare,
+                confidence = card?.confidence,
+                acceptButtonFound = acceptFound,
+                isSwipeToAccept = card?.isSwipeToAccept == true,
+                autoAcceptEnabled = autoAcceptOn,
+                isDebugBuild = BuildConfig.DEBUG,
+                offerFingerprint = fingerprint,
+                lastProcessedFingerprint = activeOfferFingerprint
+            )
+
+            if (evaluation.isDuplicate) {
+                Log.d(
+                    TAG,
+                    "Decision skipped | reason=duplicate_offer_fingerprint | package=$pkg | fare=$parsedFare"
+                )
+                return
+            }
+
+            if (card == null || card.confidence == ReadConfidence.UNREADABLE) {
+                _diagnostics.update {
+                    it.copy(
+                        scanStarted = true,
+                        fareFound = false,
+                        parsedFareRupees = null,
+                        configuredMinFare = effectiveMinFare,
+                        fareEligibility = FareEligibility.UNREADABLE.label,
+                        acceptButtonFound = acceptFound,
+                        acceptButtonLabel = scan.acceptLabel,
+                        acceptButtonDetails = acceptDetails,
+                        autoAcceptEnabled = autoAcceptOn,
+                        actionResult = OfferActionResult.NO_ACTION.label,
+                        lastReason = evaluation.reason
+                    )
+                }
+                Log.d(TAG, "Decision skipped | reason=fare_unreadable | package=$pkg")
+                return
+            }
+
+            // Record fingerprint before any click/delay so concurrent events cannot double-click.
+            activeOfferFingerprint = fingerprint
+            maybeDump(pkg, scan.lines, card.confidence.name)
+
+            _diagnostics.update {
+                it.copy(
+                    scanStarted = true,
+                    fareFound = true,
+                    parsedFareRupees = parsedFare,
+                    configuredMinFare = effectiveMinFare,
+                    fareEligibility = evaluation.eligibility.label,
+                    acceptButtonFound = acceptFound,
+                    acceptButtonLabel = scan.acceptLabel,
+                    acceptButtonDetails = acceptDetails,
+                    autoAcceptEnabled = autoAcceptOn,
+                    actionResult = evaluation.actionResult.label,
+                    lastReason = evaluation.reason
+                )
+            }
+
             Log.i(
                 TAG,
                 "Detection | package=$pkg (${platform.displayName}) | rideScreenDetected=$rideScreenDetected | " +
                     "acceptFound=$acceptFound | acceptLabel=\"${scan.acceptLabel}\" | acceptInfo=\"$acceptDetails\" | " +
                     "fareFound=$fareFound | parsedFare=${parsedFare ?: "none"} | " +
-                    "minFare=$effectiveMinFare | decision=$decision"
+                    "minFare=$effectiveMinFare | eligibility=${evaluation.eligibility.label} | " +
+                    "autoAccept=$autoAcceptOn | action=${evaluation.actionResult.label}"
             )
 
-            if (card == null) {
-                Log.d(TAG, "Decision skipped | reason=no_fare_found | package=$pkg")
-                return
-            }
-            if (card.confidence == ReadConfidence.UNREADABLE) {
-                Log.d(TAG, "Decision skipped | reason=unreadable_card | package=$pkg")
-                return
-            }
-            maybeDump(pkg, scan.lines, card.confidence.name)
+            val isEligible = evaluation.eligibility == FareEligibility.ELIGIBLE
 
-            val signature = "$pkg:${card.fareRupees}:$acceptFound:${card.confidence}"
-            val now = SystemClock.uptimeMillis()
-            if (signature == lastSignature && now - lastSignatureAtMs < DEDUPE_MS) {
-                Log.d(TAG, "Decision skipped | reason=duplicate_within_${DEDUPE_MS}ms | package=$pkg | fare=${card.fareRupees}")
-                return
-            }
-            lastSignature = signature
-            lastSignatureAtMs = now
-
-            val isMatch = card.fareRupees >= effectiveMinFare
-
-            if (BuildConfig.DEBUG) {
-                Log.i(
-                    TAG,
-                    "SafeDiagnosticMode | package=$pkg | fare=₹${card.fareRupees} | minFare=₹$effectiveMinFare | " +
-                        "decision=$decision | acceptFound=$acceptFound | autoTap=DISABLED_IN_DEBUG"
-                )
-            }
-
-            // Never automatically tap Accept in DEBUG builds.
-            val tapNode = if (BuildConfig.DEBUG) {
-                null
-            } else {
-                scan.acceptNode.takeIf {
-                    isMatch &&
-                        rules.mode == EngineMode.TURBO_AUTO_ACCEPT &&
-                        card.confidence != ReadConfidence.UNREADABLE &&
-                        !card.isSwipeToAccept
-                }
-            }
+            // Never automatically tap Accept in DEBUG builds, when Auto-Accept is OFF,
+            // when fare < MIN FARE, when fare is unreadable, or when Accept button is missing.
+            val tapNode = if (evaluation.shouldTap) scan.acceptNode else null
 
             val tapJob = tapNode?.let { node ->
                 tapOwnsNode = true
@@ -424,13 +492,28 @@ class RideAccessibilityService : AccessibilityService() {
 
             val tapped: Boolean? = tapJob?.await()
             val accepted = tapped == true
-            if (accepted) onAutoAccepted()
+            if (accepted) {
+                onAutoAccepted()
+                _diagnostics.update {
+                    it.copy(
+                        actionResult = OfferActionResult.ACCEPTED.label,
+                        lastReason = "Accepted ride offer (₹${card.fareRupees})."
+                    )
+                }
+            } else if (evaluation.shouldTap) {
+                _diagnostics.update {
+                    it.copy(
+                        actionResult = OfferActionResult.NO_ACTION.label,
+                        lastReason = "Accept button click failed — No action taken."
+                    )
+                }
+            }
 
             val code = when {
                 accepted -> "AUTO_ACCEPTED"
-                BuildConfig.DEBUG && isMatch -> "DIAGNOSTIC_ELIGIBLE"
+                BuildConfig.DEBUG && isEligible -> "DIAGNOSTIC_ELIGIBLE"
                 BuildConfig.DEBUG -> "DIAGNOSTIC_REJECT"
-                isMatch -> "SAFE_ALERT_MATCH"
+                isEligible -> "SAFE_ALERT_MATCH"
                 else -> "SKIPPED_LOW_PAYOUT"
             }
 
@@ -454,7 +537,7 @@ class RideAccessibilityService : AccessibilityService() {
 
             if (card.confidence != ReadConfidence.UNREADABLE) {
                 voiceAnnouncer?.announceRideDecision(
-                    log = log.copy(accepted = accepted || isMatch),
+                    log = log.copy(accepted = accepted || isEligible),
                     enabled = rules.voiceEnabled
                 )
             }
@@ -612,14 +695,14 @@ class RideAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Walks up from [startNode] (text/description leaf) to find an enabled clickable button container
-     * with valid on-screen button bounds. Returns null if no clickable parent exists.
+     * Walks up from [startNode] (text/description leaf) to find a visible, enabled, clickable button
+     * container with valid on-screen button bounds. Returns null if no clickable parent exists.
      */
     private fun resolveClickableButtonNode(startNode: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         var current: AccessibilityNodeInfo? = startNode
         var hops = 0
         while (current != null && hops <= MAX_BUTTON_PARENT_HOPS) {
-            if (current.isClickable && current.isEnabled) {
+            if (current.isClickable && current.isEnabled && current.isVisibleToUser) {
                 val bounds = Rect()
                 current.getBoundsInScreen(bounds)
                 if (isValidButtonBounds(bounds)) {
@@ -652,66 +735,81 @@ class RideAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------------- clicking
 
-    private fun clickAccept(node: AccessibilityNodeInfo): Boolean {
+    private suspend fun clickAccept(node: AccessibilityNodeInfo): Boolean {
+        if (!isEngineRunning || BuildConfig.DEBUG || !isAutoAcceptAllowed()) return false
         if (!node.refresh()) return false
-        var target: AccessibilityNodeInfo? = node
-        var hops = 0
-        while (target != null && !target.isClickable && hops < 4) {
-            target = target.parent
-            hops++
+
+        val target = resolveClickableButtonNode(node) ?: return false
+        try {
+            if (!target.isVisibleToUser || !target.isEnabled || !target.isClickable) {
+                return false
+            }
+
+            if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                Log.i(TAG, "AcceptClick | method=ACTION_CLICK | result=success")
+                return true
+            }
+
+            Log.w(TAG, "AcceptClick | method=ACTION_CLICK | result=false")
+            if (!target.refresh() || !target.isVisibleToUser || !target.isEnabled) {
+                return false
+            }
+
+            val verifiedBounds = Rect()
+            target.getBoundsInScreen(verifiedBounds)
+            if (!isValidButtonBounds(verifiedBounds)) return false
+
+            val gestureResult = performTargetedGestureOnBounds(verifiedBounds)
+            Log.i(TAG, "AcceptClick | method=TARGETED_GESTURE | result=$gestureResult | bounds=${verifiedBounds.toShortString()}")
+            return gestureResult
+        } finally {
+            if (target !== node) {
+                recycleCompat(target)
+            }
         }
-        if (target != null && target.isClickable && target.isEnabled &&
-            target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        ) return true
-
-        val r = Rect()
-        node.getBoundsInScreen(r)
-        if (r.width() < 24 || r.height() < 24) return false
-        val (x, y) = computeHumanizedTapCoordinates(r)
-        return performHumanizedAutoAcceptTap(x, y, Random.nextLong(MIN_TOUCH_STROKE_MS, MAX_TOUCH_STROKE_MS + 1))
     }
 
-    fun computeHumanizedTapCoordinates(bounds: Rect): Pair<Float, Float> {
-        val width = bounds.width().coerceAtLeast(10)
-        val height = bounds.height().coerceAtLeast(10)
-        val innerLeft = bounds.left + width * 0.20f
-        val innerRight = (bounds.right - width * 0.20f).coerceAtLeast(innerLeft + 1f)
-        val innerTop = bounds.top + height * 0.20f
-        val innerBottom = (bounds.bottom - height * 0.20f).coerceAtLeast(innerTop + 1f)
-        val baseX = innerLeft + Random.nextFloat() * (innerRight - innerLeft)
-        val baseY = innerTop + Random.nextFloat() * (innerBottom - innerTop)
-        val jx = Random.nextInt(-MAX_PIXEL_JITTER_PX, MAX_PIXEL_JITTER_PX + 1).toFloat()
-        val jy = Random.nextInt(-MAX_PIXEL_JITTER_PX, MAX_PIXEL_JITTER_PX + 1).toFloat()
-        return Pair(
-            min(max(baseX + jx, bounds.left + 4f), bounds.right - 4f),
-            min(max(baseY + jy, bounds.top + 4f), bounds.bottom - 4f)
-        )
-    }
-
-    fun performHumanizedAutoAcceptTap(x: Float, y: Float, strokeDurationMs: Long): Boolean {
-        val safeDuration = strokeDurationMs.coerceIn(MIN_TOUCH_STROKE_MS, MAX_TOUCH_STROKE_MS)
-        val slide = Random.nextInt(MIN_THUMB_SLIDE_PX, MAX_THUMB_SLIDE_PX + 1).toFloat()
-        val dirX = if (Random.nextBoolean()) 1f else -1f
-        val dirY = if (Random.nextBoolean()) 1f else -1f
-        val endX = x + dirX * slide * 0.7f
-        val endY = y + dirY * slide * 0.7f
+    private suspend fun performTargetedGestureOnBounds(bounds: Rect): Boolean {
+        val x = bounds.exactCenterX()
+        val y = bounds.exactCenterY()
+        val strokeDuration = Random.nextLong(MIN_TOUCH_STROKE_MS, MAX_TOUCH_STROKE_MS + 1)
         val path = Path().apply {
             moveTo(x, y)
-            quadTo((x + endX) / 2f + dirY * 2f, (y + endY) / 2f - dirX * 2f, endX, endY)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, safeDuration))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, strokeDuration))
             .build()
-        return dispatchGesture(gesture, null, null)
+
+        val deferred = CompletableDeferred<Boolean>()
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    deferred.complete(true)
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    deferred.complete(false)
+                }
+            },
+            mainHandler
+        )
+        if (!dispatched) return false
+        return withTimeoutOrNull(1500L) { deferred.await() } ?: false
     }
 
     // ---------------------------------------------------------------- helpers
+
+    private fun isAutoAcceptAllowed(): Boolean {
+        return liveAutoAcceptOverride ?: rules.autoAcceptEnabled
+    }
 
     private fun loadRules(): Rules {
         val modeName = prefs.getString(CoPilotRepository.KEY_ENGINE_MODE, EngineMode.TURBO_AUTO_ACCEPT.name)
         return Rules(
             minFare = prefs.getInt(CoPilotRepository.KEY_MIN_PAYOUT, CoPilotRepository.DEFAULT_MIN_PAYOUT),
             voiceEnabled = prefs.getBoolean(CoPilotRepository.KEY_TTS_ENABLED, true),
+            autoAcceptEnabled = prefs.getBoolean(CoPilotRepository.KEY_AUTO_ACCEPT_ENABLED, false),
             mode = runCatching { EngineMode.valueOf(modeName ?: "") }.getOrDefault(EngineMode.TURBO_AUTO_ACCEPT)
         )
     }
@@ -748,6 +846,7 @@ class RideAccessibilityService : AccessibilityService() {
     private fun stopPendingScans() {
         trailingPkg = null
         pendingPkg = null
+        activeOfferFingerprint = null
         mainHandler.removeCallbacks(trailingScan)
     }
 
@@ -773,6 +872,7 @@ class RideAccessibilityService : AccessibilityService() {
         activeInstance = null
         _serviceRunning.value = false
         _engineActive.value = false
+        stopPendingScans()
         _diagnostics.update {
             it.copy(serviceConnected = false, engineRunning = false)
         }
@@ -792,15 +892,11 @@ class RideAccessibilityService : AccessibilityService() {
         const val MAX_HUMAN_REACTION_DELAY_MS = 240L
         const val MIN_TOUCH_STROKE_MS = 45L
         const val MAX_TOUCH_STROKE_MS = 95L
-        const val MAX_PIXEL_JITTER_PX = 16
-        const val MIN_THUMB_SLIDE_PX = 4
-        const val MAX_THUMB_SLIDE_PX = 9
 
         private const val MIN_SCAN_GAP_MS = 80L
         private const val MAX_NODES = 1200
         private const val MAX_DEPTH = 40
         private const val MAX_BUTTON_PARENT_HOPS = 5
-        private const val DEDUPE_MS = 3000L
 
         private val _diagnostics = MutableStateFlow(DiagnosticSnapshot())
         val diagnostics: StateFlow<DiagnosticSnapshot> = _diagnostics.asStateFlow()
@@ -818,6 +914,7 @@ class RideAccessibilityService : AccessibilityService() {
         @Volatile var isEngineRunning: Boolean = false
             private set
         @Volatile private var liveMinFareOverride: Int? = null
+        @Volatile private var liveAutoAcceptOverride: Boolean? = null
 
         val SUPPORTED_GIG_PACKAGES: Set<String> = GigPlatform.entries.map { it.packageName }.toSet()
 
@@ -829,17 +926,31 @@ class RideAccessibilityService : AccessibilityService() {
             private set
 
         fun clearDiagnostics() {
+            activeInstance?.activeOfferFingerprint = null
             _diagnostics.value = DiagnosticSnapshot(
                 serviceConnected = isServiceActive,
-                engineRunning = isEngineRunning && isServiceActive
+                engineRunning = isEngineRunning && isServiceActive,
+                configuredMinFare = liveMinFareOverride ?: CoPilotRepository.DEFAULT_MIN_PAYOUT,
+                autoAcceptEnabled = liveAutoAcceptOverride ?: false
             )
         }
 
         fun updateMinFare(minFare: Int) {
-            liveMinFareOverride = minFare.coerceIn(
+            val clamped = minFare.coerceIn(
                 CoPilotRepository.MIN_PAYOUT_FLOOR,
                 CoPilotRepository.MAX_PAYOUT_CEIL
             )
+            liveMinFareOverride = clamped
+            _diagnostics.update {
+                it.copy(configuredMinFare = clamped)
+            }
+        }
+
+        fun updateAutoAcceptEnabled(enabled: Boolean) {
+            liveAutoAcceptOverride = enabled
+            _diagnostics.update {
+                it.copy(autoAcceptEnabled = enabled)
+            }
         }
 
         fun updateActiveBinding(
@@ -867,10 +978,13 @@ class RideAccessibilityService : AccessibilityService() {
         fun syncConfigFromPrefs(context: Context) {
             val prefs = context.getSharedPreferences(CoPilotRepository.PREFS_NAME, Context.MODE_PRIVATE)
             isEngineRunning = prefs.getBoolean(CoPilotRepository.KEY_ENGINE_RUNNING, false)
-            liveMinFareOverride = prefs.getInt(
+            val minFare = prefs.getInt(
                 CoPilotRepository.KEY_MIN_PAYOUT,
                 CoPilotRepository.DEFAULT_MIN_PAYOUT
             )
+            val autoAccept = prefs.getBoolean(CoPilotRepository.KEY_AUTO_ACCEPT_ENABLED, false)
+            liveMinFareOverride = minFare
+            liveAutoAcceptOverride = autoAccept
             val saved: Set<String>? = try {
                 prefs.getStringSet(CoPilotRepository.KEY_SELECTED_PACKAGE_NAMES, null)?.toSet()
             } catch (_: ClassCastException) {
@@ -886,7 +1000,9 @@ class RideAccessibilityService : AccessibilityService() {
             _diagnostics.update {
                 it.copy(
                     serviceConnected = isServiceActive,
-                    engineRunning = isEngineRunning && isServiceActive
+                    engineRunning = isEngineRunning && isServiceActive,
+                    configuredMinFare = minFare,
+                    autoAcceptEnabled = autoAccept
                 )
             }
         }

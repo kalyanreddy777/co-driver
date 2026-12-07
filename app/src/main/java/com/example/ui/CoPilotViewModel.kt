@@ -34,6 +34,7 @@ import java.util.Locale
 data class CoPilotUiState(
     val engineRunning: Boolean = false,
     val minPayoutRupees: Int = CoPilotRepository.DEFAULT_MIN_PAYOUT,
+    val autoAcceptEnabled: Boolean = false,
     val accessibilityGranted: Boolean = false,
     val todayRideLogs: List<RideLogEntity> = emptyList(),
     val todayProfitRupees: Int = 0,
@@ -60,6 +61,7 @@ class CoPilotViewModel @JvmOverloads constructor(
     val uiState: StateFlow<CoPilotUiState> = combine(
         repository.engineRunning,
         repository.minPayoutRupees,
+        repository.autoAcceptEnabled,
         _accessibilityGranted,
         repository.rideLogs,
         repository.userProfile,
@@ -70,14 +72,15 @@ class CoPilotViewModel @JvmOverloads constructor(
     ) { args: Array<Any?> ->
         val prefRunning = args[0] as Boolean
         val minPayout = args[1] as Int
-        val accGranted = args[2] as Boolean
+        val autoAccept = args[2] as Boolean
+        val accGranted = args[3] as Boolean
         @Suppress("UNCHECKED_CAST")
-        val allLogs = args[3] as List<RideLogEntity>
-        val profile = args[4] as UserProfileState
-        val countdown = args[5] as String
-        val diagnostic = args[6] as DiagnosticSnapshot
-        val serviceConnected = args[7] as Boolean
-        val serviceEngineActive = args[8] as Boolean
+        val allLogs = args[4] as List<RideLogEntity>
+        val profile = args[5] as UserProfileState
+        val countdown = args[6] as String
+        val diagnostic = args[7] as DiagnosticSnapshot
+        val serviceConnected = args[8] as Boolean
+        val serviceEngineActive = args[9] as Boolean
 
         val actualEngineRunning = prefRunning && serviceEngineActive && serviceConnected && accGranted
         val todayStart = startOfTodayMillis()
@@ -87,6 +90,7 @@ class CoPilotViewModel @JvmOverloads constructor(
         CoPilotUiState(
             engineRunning = actualEngineRunning,
             minPayoutRupees = minPayout,
+            autoAcceptEnabled = autoAccept,
             accessibilityGranted = accGranted && serviceConnected,
             todayRideLogs = todayLogs,
             todayProfitRupees = acceptedToday.sumOf { it.fareRupees },
@@ -105,6 +109,7 @@ class CoPilotViewModel @JvmOverloads constructor(
         refreshSystemPermissions()
         syncActiveEngineService(repository.engineRunning.value && _accessibilityGranted.value)
         RideAccessibilityService.updateMinFare(repository.minPayoutRupees.value)
+        RideAccessibilityService.updateAutoAcceptEnabled(repository.autoAcceptEnabled.value)
         startSubscriptionCountdownTicker()
         checkForAppUpdate()
     }
@@ -298,6 +303,11 @@ class CoPilotViewModel @JvmOverloads constructor(
     fun updateMinPayout(amount: Int) {
         val clamped = repository.setMinPayoutRupees(amount)
         RideAccessibilityService.updateMinFare(clamped)
+    }
+
+    fun setAutoAcceptEnabled(enabled: Boolean) {
+        repository.setAutoAcceptEnabled(enabled)
+        RideAccessibilityService.updateAutoAcceptEnabled(enabled)
     }
 
     fun activatePass(planType: String) {

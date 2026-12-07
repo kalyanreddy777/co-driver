@@ -222,6 +222,7 @@ fun RideProfitCoPilotApp(
                         state = state,
                         onToggleEngine = { viewModel.toggleEngineRunning() },
                         onMinPayoutChanged = { viewModel.updateMinPayout(it) },
+                        onToggleAutoAccept = { viewModel.setAutoAcceptEnabled(it) },
                         onClearDiagnostics = { viewModel.clearDiagnosticLogs() }
                     )
                 }

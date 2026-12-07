@@ -52,6 +52,9 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:

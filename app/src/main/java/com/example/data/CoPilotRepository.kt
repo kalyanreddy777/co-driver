@@ -23,6 +23,11 @@ class CoPilotRepository(
     )
     val minPayoutRupees: StateFlow<Int> = _minPayoutRupees.asStateFlow()
 
+    private val _autoAcceptEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_AUTO_ACCEPT_ENABLED, false)
+    )
+    val autoAcceptEnabled: StateFlow<Boolean> = _autoAcceptEnabled.asStateFlow()
+
     private val _userProfile = MutableStateFlow(loadUserProfile())
     val userProfile: StateFlow<UserProfileState> = _userProfile.asStateFlow()
 
@@ -54,6 +59,11 @@ class CoPilotRepository(
         _minPayoutRupees.value = clamped
         prefs.edit().putInt(KEY_MIN_PAYOUT, clamped).apply()
         return clamped
+    }
+
+    fun setAutoAcceptEnabled(enabled: Boolean) {
+        _autoAcceptEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_ACCEPT_ENABLED, enabled).apply()
     }
 
     fun activateSubscriptionPlan(planType: String) {
@@ -99,6 +109,7 @@ class CoPilotRepository(
         const val KEY_MAX_PICKUP_KM = "max_pickup_distance_km"
         const val KEY_DAILY_AUTO_LIMIT = "daily_auto_accept_limit"
         const val KEY_TTS_ENABLED = "tts_voice_enabled"
+        const val KEY_AUTO_ACCEPT_ENABLED = "user_auto_accept_enabled"
         const val KEY_TODAY_AUTO_ACCEPTS = "today_auto_accept_count"
         const val KEY_CONSECUTIVE_SKIPS = "consecutive_skips_count"
         const val KEY_COOLDOWN_PAUSED = "anti_ban_cooldown_paused"
