@@ -47,7 +47,8 @@ private data class Rules(
 private class ScreenScan(
     val lines: List<String>,
     val acceptNode: AccessibilityNodeInfo?,
-    val swipe: Boolean
+    val swipe: Boolean,
+    val visitedNodes: Int
 )
 
 class RideAccessibilityService : AccessibilityService() {
@@ -65,15 +66,23 @@ class RideAccessibilityService : AccessibilityService() {
     private lateinit var prefs: SharedPreferences
 
     @Volatile private var rules = Rules()
-    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         rules = loadRules()
+        if (key == CoPilotRepository.KEY_ENGINE_RUNNING || key == CoPilotRepository.KEY_SELECTED_PACKAGE_NAMES) {
+            syncConfigFromPrefs(applicationContext)
+        }
     }
 
     private val scanInFlight = AtomicBoolean(false)
     @Volatile private var pendingPkg: String? = null
     @Volatile private var lastScanStartMs = 0L
     private var trailingPkg: String? = null
-    private val trailingScan = Runnable { trailingPkg?.let { requestScan(it) } }
+    private val trailingScan = Runnable {
+        trailingPkg?.let { p ->
+            Log.d(TAG, "Trailing scan triggered | package=$p")
+            requestScan(p)
+        }
+    }
 
     @Volatile private var lastSignature = ""
     @Volatile private var lastSignatureAtMs = 0L
@@ -89,7 +98,7 @@ class RideAccessibilityService : AccessibilityService() {
         syncConfigFromPrefs(applicationContext)
         Log.i(
             TAG,
-            "Service connected | engineRunning=$isEngineRunning | diagnosticMode=${BuildConfig.DEBUG} | activePackages=$activePackageNames"
+            "Accessibility service connected | engineRunning=$isEngineRunning | diagnosticMode=${BuildConfig.DEBUG} | activePackages=$activePackageNames"
         )
     }
 
@@ -97,18 +106,43 @@ class RideAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
-        val pkg = e.packageName?.toString()?.takeIf { it.isNotBlank() } ?: activeWindowPackageName()
+        val pkg = resolveEventPackage(e)
         val eventName = AccessibilityEvent.eventTypeToString(e.eventType)
+        val isRapidoPkg = pkg.contains("rapido", ignoreCase = true)
 
-        Log.d(TAG, "Event | package=$pkg | eventType=$eventName | engineRunning=$isEngineRunning")
+        if (isRapidoPkg) {
+            val recognized = GigPlatform.fromPackageName(pkg)
+            Log.i(
+                TAG,
+                "Rapido package detected | package=$pkg | recognizedPlatform=${recognized?.name ?: "UNRECOGNIZED"}"
+            )
+            Log.i(
+                TAG,
+                "Rapido accessibility event received | package=$pkg | eventType=$eventName | engineRunning=$isEngineRunning"
+            )
+        } else {
+            Log.d(TAG, "Event | package=$pkg | eventType=$eventName | engineRunning=$isEngineRunning")
+        }
 
         if (!isEngineRunning) {
-            Log.d(TAG, "Ignored | engine is OFF | package=$pkg | eventType=$eventName")
+            Log.w(TAG, "Scanning skipped | reason=engine_is_OFF | package=$pkg | eventType=$eventName")
             return
         }
 
-        if (pkg.isBlank() || pkg !in activePackageNames) {
-            Log.d(TAG, "Ignored | unsupported app package=$pkg | eventType=$eventName")
+        if (pkg.isBlank()) {
+            Log.d(TAG, "Scanning skipped | reason=blank_package_name | eventType=$eventName")
+            return
+        }
+
+        if (pkg !in activePackageNames) {
+            if (isRapidoPkg) {
+                Log.w(
+                    TAG,
+                    "Scanning skipped | reason=rapido_package_not_in_active_set | package=$pkg | expected=${GigPlatform.RAPIDO.packageName} | activePackages=$activePackageNames"
+                )
+            } else {
+                Log.d(TAG, "Scanning skipped | reason=unsupported_package | package=$pkg | eventType=$eventName")
+            }
             return
         }
 
@@ -120,13 +154,33 @@ class RideAccessibilityService : AccessibilityService() {
             trailingPkg = pkg
             mainHandler.removeCallbacks(trailingScan)
             mainHandler.postDelayed(trailingScan, MIN_SCAN_GAP_MS)
+            Log.d(TAG, "Scanning throttled | reason=min_scan_gap | trailingScheduledMs=$MIN_SCAN_GAP_MS | package=$pkg")
         }
+    }
+
+    private fun resolveEventPackage(e: AccessibilityEvent): String {
+        val fromEvent = e.packageName?.toString()?.trim().orEmpty()
+        if (fromEvent.isNotBlank()) return fromEvent
+
+        val fromActive = activeWindowPackageName()
+        if (fromActive.isNotBlank()) return fromActive
+
+        for (w in windows) {
+            val r = w.root ?: continue
+            val p = try {
+                r.packageName?.toString()?.trim().orEmpty()
+            } finally {
+                recycleCompat(r)
+            }
+            if (p in activePackageNames) return p
+        }
+        return ""
     }
 
     private fun activeWindowPackageName(): String {
         val active = rootInActiveWindow ?: return ""
         return try {
-            active.packageName?.toString().orEmpty()
+            active.packageName?.toString()?.trim().orEmpty()
         } finally {
             recycleCompat(active)
         }
@@ -135,6 +189,7 @@ class RideAccessibilityService : AccessibilityService() {
     private fun requestScan(pkg: String) {
         if (!scanInFlight.compareAndSet(false, true)) {
             pendingPkg = pkg
+            Log.d(TAG, "Scanning queued | reason=scan_already_in_flight | package=$pkg")
             return
         }
         lastScanStartMs = SystemClock.uptimeMillis()
@@ -158,10 +213,17 @@ class RideAccessibilityService : AccessibilityService() {
     // ------------------------------------------------------------- the brain
 
     private suspend fun scanAndDecide(pkg: String) {
-        val platform = GigPlatform.fromPackageName(pkg) ?: return
+        val platform = GigPlatform.fromPackageName(pkg)
+        if (platform == null) {
+            Log.w(TAG, "Scanning skipped | reason=unknown_platform_package | package=$pkg")
+            return
+        }
+
+        Log.i(TAG, "Ride screen scan started | package=$pkg | platform=${platform.displayName}")
+
         val root = findInspectableRootFor(pkg)
         if (root == null) {
-            Log.d(TAG, "Scan skipped | package=$pkg (${platform.displayName}) | rideScreenDetected=false | reason=no_window_root")
+            Log.w(TAG, "Scanning skipped | reason=no_window_root | package=$pkg (${platform.displayName})")
             return
         }
 
@@ -185,7 +247,7 @@ class RideAccessibilityService : AccessibilityService() {
 
             Log.d(
                 TAG,
-                "ExtractedText | package=$pkg | lines=${scan.lines.size} | text=${scan.lines.joinToString(" || ")}"
+                "ExtractedText | package=$pkg | visitedNodes=${scan.visitedNodes} | lines=${scan.lines.size} | text=${scan.lines.joinToString(" || ")}"
             )
             Log.i(
                 TAG,
@@ -194,12 +256,22 @@ class RideAccessibilityService : AccessibilityService() {
                     "minFare=$effectiveMinFare | decision=$decision"
             )
 
-            if (card == null || card.confidence == ReadConfidence.UNREADABLE) return
+            if (card == null) {
+                Log.d(TAG, "Decision skipped | reason=no_fare_found | package=$pkg")
+                return
+            }
+            if (card.confidence == ReadConfidence.UNREADABLE) {
+                Log.d(TAG, "Decision skipped | reason=unreadable_card | package=$pkg")
+                return
+            }
             maybeDump(pkg, scan.lines, card.confidence.name)
 
             val signature = "$pkg:${card.fareRupees}:$acceptFound:${card.confidence}"
             val now = SystemClock.uptimeMillis()
-            if (signature == lastSignature && now - lastSignatureAtMs < DEDUPE_MS) return
+            if (signature == lastSignature && now - lastSignatureAtMs < DEDUPE_MS) {
+                Log.d(TAG, "Decision skipped | reason=duplicate_within_${DEDUPE_MS}ms | package=$pkg | fare=${card.fareRupees}")
+                return
+            }
             lastSignature = signature
             lastSignatureAtMs = now
 
@@ -342,10 +414,12 @@ class RideAccessibilityService : AccessibilityService() {
         var accept: AccessibilityNodeInfo? = null
         var swipe = false
         var budget = MAX_NODES
+        var visited = 0
 
         fun walk(node: AccessibilityNodeInfo, depth: Int) {
             if (budget <= 0 || depth > MAX_DEPTH) return
             budget--
+            visited++
 
             val rawText = node.text?.toString()?.trim().orEmpty()
             val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
@@ -378,7 +452,7 @@ class RideAccessibilityService : AccessibilityService() {
             }
         }
         walk(root, 0)
-        return ScreenScan(lines, accept, swipe)
+        return ScreenScan(lines, accept, swipe, visited)
     }
 
     // --------------------------------------------------------------- clicking
@@ -503,8 +577,8 @@ class RideAccessibilityService : AccessibilityService() {
         const val MAX_THUMB_SLIDE_PX = 9
 
         private const val MIN_SCAN_GAP_MS = 80L
-        private const val MAX_NODES = 300
-        private const val MAX_DEPTH = 25
+        private const val MAX_NODES = 1200
+        private const val MAX_DEPTH = 40
         private const val DEDUPE_MS = 3000L
 
         @Volatile var isServiceActive: Boolean = false
@@ -536,7 +610,7 @@ class RideAccessibilityService : AccessibilityService() {
             activeTripPackage: String? = null
         ) {
             isEngineRunning = engineRunning
-            activePackageNames = selectedPackages
+            activePackageNames = selectedPackages + SUPPORTED_GIG_PACKAGES
             autoPauseOtherApps = autoPauseOthers
             pausedByAcceptedPackage = if (engineRunning) activeTripPackage else null
         }
@@ -554,7 +628,11 @@ class RideAccessibilityService : AccessibilityService() {
                 prefs.getString(CoPilotRepository.KEY_SELECTED_PACKAGE_NAMES, null)
                     ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
             }
-            if (!saved.isNullOrEmpty()) activePackageNames = saved
+            activePackageNames = if (saved.isNullOrEmpty()) {
+                SUPPORTED_GIG_PACKAGES
+            } else {
+                saved + SUPPORTED_GIG_PACKAGES
+            }
         }
     }
 }
