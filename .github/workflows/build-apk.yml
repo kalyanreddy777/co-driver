@@ -26,6 +26,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Restore cached debug keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: co-driver-debug-keystore-v1
+
       - name: Generate debug keystore if missing
         run: |
           if [ ! -f debug.keystore ]; then

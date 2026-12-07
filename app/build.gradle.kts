@@ -16,8 +16,15 @@ android {
     applicationId = "com.aistudio.gigcopilot.rvkxmp"
     minSdk = 30
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    val ciRefName = System.getenv("GITHUB_REF_NAME")?.trim()
+    versionCode = ciRunNumber ?: 1
+    versionName = when {
+      !ciRefName.isNullOrBlank() && ciRefName.startsWith("v", ignoreCase = true) ->
+        ciRefName.removePrefix("v").removePrefix("V")
+      ciRunNumber != null -> "1.0.$ciRunNumber"
+      else -> "1.0"
+    }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

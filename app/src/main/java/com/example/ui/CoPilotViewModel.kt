@@ -8,19 +8,26 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.CoPilotRepository
 import com.example.data.RideLogEntity
 import com.example.data.UserProfileState
+import com.example.service.AppUpdateManager
 import com.example.service.DiagnosticSnapshot
+import com.example.service.DownloadUpdateResult
 import com.example.service.EngineKeepAliveService
+import com.example.service.InstallLaunchResult
 import com.example.service.RideAccessibilityService
 import com.example.service.SetupHelper
 import com.example.service.VoiceAnnouncer
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Calendar
 import java.util.Locale
 
@@ -45,6 +52,10 @@ class CoPilotViewModel @JvmOverloads constructor(
 
     private val _accessibilityGranted = MutableStateFlow(false)
     private val _countdownText = MutableStateFlow("")
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+
+    private var downloadJob: Job? = null
 
     val uiState: StateFlow<CoPilotUiState> = combine(
         repository.engineRunning,
@@ -90,6 +101,139 @@ class CoPilotViewModel @JvmOverloads constructor(
         syncActiveEngineService(repository.engineRunning.value && _accessibilityGranted.value)
         RideAccessibilityService.updateMinFare(repository.minPayoutRupees.value)
         startSubscriptionCountdownTicker()
+        checkForAppUpdate()
+    }
+
+    private fun checkForAppUpdate() {
+        viewModelScope.launch {
+            val info = AppUpdateManager.checkForUpdate(getApplication())
+            if (info != null) {
+                _updateState.update { current ->
+                    if (current.dismissedForSession) current
+                    else current.copy(availableUpdate = info)
+                }
+            }
+        }
+    }
+
+    fun startAppUpdateDownload() {
+        val current = _updateState.value
+        val info = current.availableUpdate ?: return
+        if (current.isDownloading || AppUpdateManager.isDownloadActive()) return
+
+        downloadJob = viewModelScope.launch {
+            _updateState.update {
+                it.copy(
+                    isDownloading = true,
+                    downloadProgress = null,
+                    errorMessage = null,
+                    needsUnknownAppsPermission = false
+                )
+            }
+
+            when (
+                val result = AppUpdateManager.downloadApk(
+                    context = getApplication(),
+                    info = info,
+                    onProgress = { progress ->
+                        _updateState.update { it.copy(downloadProgress = progress) }
+                    }
+                )
+            ) {
+                is DownloadUpdateResult.ReadyToInstall -> {
+                    _updateState.update {
+                        it.copy(
+                            isDownloading = false,
+                            downloadProgress = 1f,
+                            downloadedApkPath = result.apkFile.absolutePath,
+                            errorMessage = null
+                        )
+                    }
+                    installDownloadedApk()
+                }
+                is DownloadUpdateResult.Failed -> {
+                    _updateState.update {
+                        it.copy(
+                            isDownloading = false,
+                            downloadProgress = null,
+                            errorMessage = result.message
+                        )
+                    }
+                }
+                DownloadUpdateResult.Cancelled -> {
+                    _updateState.update {
+                        it.copy(
+                            isDownloading = false,
+                            downloadProgress = null
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun installDownloadedApk() {
+        val path = _updateState.value.downloadedApkPath ?: return
+        val file = File(path)
+        if (!file.exists()) {
+            _updateState.update {
+                it.copy(
+                    downloadedApkPath = null,
+                    errorMessage = "Update file missing. Please download again."
+                )
+            }
+            return
+        }
+
+        when (AppUpdateManager.launchPackageInstaller(getApplication(), file)) {
+            InstallLaunchResult.LAUNCHED -> {
+                _updateState.update {
+                    it.copy(
+                        needsUnknownAppsPermission = false,
+                        errorMessage = null
+                    )
+                }
+            }
+            InstallLaunchResult.NEEDS_UNKNOWN_APPS_PERMISSION -> {
+                _updateState.update {
+                    it.copy(
+                        needsUnknownAppsPermission = true,
+                        errorMessage = null
+                    )
+                }
+            }
+            InstallLaunchResult.FAILED -> {
+                _updateState.update {
+                    it.copy(
+                        needsUnknownAppsPermission = false,
+                        errorMessage = "Unable to open Android installer."
+                    )
+                }
+            }
+        }
+    }
+
+    fun resumePendingUpdateInstallIfPermitted() {
+        val state = _updateState.value
+        val path = state.downloadedApkPath ?: return
+        if (!state.needsUnknownAppsPermission) return
+        val ctx = getApplication<Application>()
+        if (ctx.packageManager.canRequestPackageInstalls() && File(path).exists()) {
+            installDownloadedApk()
+        }
+    }
+
+    fun dismissUpdatePopup() {
+        downloadJob?.cancel()
+        downloadJob = null
+        AppUpdateManager.cancelActiveDownload(getApplication())
+        _updateState.update {
+            it.copy(
+                dismissedForSession = true,
+                isDownloading = false,
+                downloadProgress = null
+            )
+        }
     }
 
     private fun syncActiveEngineService(running: Boolean) {

@@ -65,6 +65,7 @@ import com.example.service.SetupHelper
 import com.example.service.SetupState
 import com.example.ui.CoPilotViewModel
 import com.example.ui.SetupChecklist
+import com.example.ui.UpdateAvailableDialog
 import com.example.ui.screens.HisaabScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PlanReferScreen
@@ -119,6 +120,7 @@ fun RideProfitCoPilotApp(
     viewModel: CoPilotViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     var currentTab by rememberSaveable { mutableStateOf(BottomNavTab.HOME) }
     var showSetupDialog by rememberSaveable { mutableStateOf(false) }
     val activity = LocalContext.current as? Activity
@@ -128,6 +130,7 @@ fun RideProfitCoPilotApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSystemPermissions()
+                viewModel.resumePendingUpdateInstallIfPermitted()
                 onRefreshSetupState()
             }
         }
@@ -257,6 +260,13 @@ fun RideProfitCoPilotApp(
             }
         }
     }
+
+    UpdateAvailableDialog(
+        updateState = updateState,
+        onUpdateNow = { viewModel.startAppUpdateDownload() },
+        onInstallReadyApk = { viewModel.installDownloadedApk() },
+        onLater = { viewModel.dismissUpdatePopup() }
+    )
 }
 
 @Composable
