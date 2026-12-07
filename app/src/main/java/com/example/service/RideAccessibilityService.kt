@@ -163,7 +163,7 @@ class RideAccessibilityService : AccessibilityService() {
             val tapNode = scan.acceptNode.takeIf {
                 isMatch &&
                     rules.mode == EngineMode.TURBO_AUTO_ACCEPT &&
-                    card.confidence == ReadConfidence.FULL &&
+                    card.confidence != ReadConfidence.UNREADABLE &&
                     !card.isSwipeToAccept
             }
 
@@ -200,8 +200,8 @@ class RideAccessibilityService : AccessibilityService() {
                 timestampMillis = System.currentTimeMillis()
             )
 
-            // 3) Instant voice feedback for fully parsed rides.
-            if (card.confidence == ReadConfidence.FULL) {
+            // 3) Instant voice feedback for readable rides.
+            if (card.confidence != ReadConfidence.UNREADABLE) {
                 voiceAnnouncer?.announceRideDecision(
                     log = log.copy(accepted = accepted || isMatch),
                     enabled = rules.voiceEnabled

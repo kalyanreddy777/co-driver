@@ -233,18 +233,22 @@ private fun RideLogRowCard(log: RideLogEntity) {
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = String.format(Locale.US, "%.1f km", totalDistanceKm),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SunlightTextSecondary
-                    )
-                    Text(
-                        text = String.format(Locale.US, "₹%.1f/km", log.trueRatePerKm),
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = if (log.accepted) SunlightTextPrimary else SunlightTextSecondary
-                    )
+                    if (totalDistanceKm > 0f) {
+                        Text(
+                            text = String.format(Locale.US, "%.1f km", totalDistanceKm),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SunlightTextSecondary
+                        )
+                    }
+                    if (log.trueRatePerKm > 0f) {
+                        Text(
+                            text = String.format(Locale.US, "₹%.1f/km", log.trueRatePerKm),
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = if (log.accepted) SunlightTextPrimary else SunlightTextSecondary
+                        )
+                    }
                 }
             }
         }
