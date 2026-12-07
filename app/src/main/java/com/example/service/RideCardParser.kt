@@ -21,7 +21,7 @@ data class ParsedRideCard(
 object RideCardParser {
 
     private val FARE_PREFIX = Regex("""(?:₹|rs\.?|inr)\s*(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
-    private val FARE_SUFFIX = Regex("""(\d+(?:\.\d{1,2})?)\s*₹""")
+    private val FARE_SUFFIX = Regex("""(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)\s*(?:₹|rs\.?|inr)\b""", RegexOption.IGNORE_CASE)
     private val DISTANCE = Regex(
         """(\d+(?:\.\d+)?)\s*(km|kms|kilometers?|kilometres?|m|meters?|metres?)\b""",
         RegexOption.IGNORE_CASE

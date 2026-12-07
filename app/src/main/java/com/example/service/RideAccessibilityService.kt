@@ -87,26 +87,48 @@ class RideAccessibilityService : AccessibilityService() {
         rules = loadRules()
         voiceAnnouncer = VoiceAnnouncer(applicationContext)
         syncConfigFromPrefs(applicationContext)
+        Log.i(
+            TAG,
+            "Service connected | engineRunning=$isEngineRunning | diagnosticMode=${BuildConfig.DEBUG} | activePackages=$activePackageNames"
+        )
     }
 
     // ---------------------------------------------------------------- events
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
-        if (!isEngineRunning) return
-        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            e.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) return
-        val pkg = e.packageName?.toString() ?: return
-        if (pkg !in activePackageNames) return
+        val pkg = e.packageName?.toString()?.takeIf { it.isNotBlank() } ?: activeWindowPackageName()
+        val eventName = AccessibilityEvent.eventTypeToString(e.eventType)
+
+        Log.d(TAG, "Event | package=$pkg | eventType=$eventName | engineRunning=$isEngineRunning")
+
+        if (!isEngineRunning) {
+            Log.d(TAG, "Ignored | engine is OFF | package=$pkg | eventType=$eventName")
+            return
+        }
+
+        if (pkg.isBlank() || pkg !in activePackageNames) {
+            Log.d(TAG, "Ignored | unsupported app package=$pkg | eventType=$eventName")
+            return
+        }
 
         val now = SystemClock.uptimeMillis()
         if (now - lastScanStartMs >= MIN_SCAN_GAP_MS) {
+            Log.d(TAG, "Ride-screen scan requested | package=$pkg | eventType=$eventName")
             requestScan(pkg)
         } else {
             trailingPkg = pkg
             mainHandler.removeCallbacks(trailingScan)
             mainHandler.postDelayed(trailingScan, MIN_SCAN_GAP_MS)
+        }
+    }
+
+    private fun activeWindowPackageName(): String {
+        val active = rootInActiveWindow ?: return ""
+        return try {
+            active.packageName?.toString().orEmpty()
+        } finally {
+            recycleCompat(active)
         }
     }
 
@@ -122,7 +144,7 @@ class RideAccessibilityService : AccessibilityService() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "scan failed: ${e.message}")
+                Log.w(TAG, "Scan failed | package=$pkg | error=${e.message}")
             } finally {
                 scanInFlight.set(false)
                 pendingPkg?.let { p ->
@@ -137,35 +159,72 @@ class RideAccessibilityService : AccessibilityService() {
 
     private suspend fun scanAndDecide(pkg: String) {
         val platform = GigPlatform.fromPackageName(pkg) ?: return
-        val root = findRideRootFor(pkg) ?: return
+        val root = findInspectableRootFor(pkg)
+        if (root == null) {
+            Log.d(TAG, "Scan skipped | package=$pkg (${platform.displayName}) | rideScreenDetected=false | reason=no_window_root")
+            return
+        }
+
         var acceptNode: AccessibilityNodeInfo? = null
         var tapOwnsNode = false
         try {
             val scan = collectScreen(root)
             acceptNode = scan.acceptNode
-            val card = RideCardParser.parse(platform, pkg, scan.lines, scan.swipe) ?: return
+            val acceptFound = acceptNode != null
+            val card = RideCardParser.parse(platform, pkg, scan.lines, scan.swipe)
+            val effectiveMinFare = liveMinFareOverride ?: rules.minFare
+
+            val fareFound = card != null
+            val parsedFare = card?.fareRupees
+            val rideScreenDetected = acceptFound || fareFound
+            val decision = when {
+                parsedFare == null -> "NO_FARE"
+                parsedFare >= effectiveMinFare -> "ELIGIBLE"
+                else -> "REJECT"
+            }
+
+            Log.d(
+                TAG,
+                "ExtractedText | package=$pkg | lines=${scan.lines.size} | text=${scan.lines.joinToString(" || ")}"
+            )
+            Log.i(
+                TAG,
+                "Detection | package=$pkg (${platform.displayName}) | rideScreenDetected=$rideScreenDetected | " +
+                    "acceptFound=$acceptFound | fareFound=$fareFound | parsedFare=${parsedFare ?: "none"} | " +
+                    "minFare=$effectiveMinFare | decision=$decision"
+            )
+
+            if (card == null || card.confidence == ReadConfidence.UNREADABLE) return
             maybeDump(pkg, scan.lines, card.confidence.name)
 
-            val signature = "$pkg:${card.fareRupees}:${card.pickupKm}:${card.dropKm}:${card.confidence}"
+            val signature = "$pkg:${card.fareRupees}:$acceptFound:${card.confidence}"
             val now = SystemClock.uptimeMillis()
             if (signature == lastSignature && now - lastSignatureAtMs < DEDUPE_MS) return
             lastSignature = signature
             lastSignatureAtMs = now
 
-            if (card.confidence == ReadConfidence.UNREADABLE) return
-
-            val effectiveMinFare = liveMinFareOverride ?: rules.minFare
-            val rate = card.trueRatePerKm
             val isMatch = card.fareRupees >= effectiveMinFare
 
-            val tapNode = scan.acceptNode.takeIf {
-                isMatch &&
-                    rules.mode == EngineMode.TURBO_AUTO_ACCEPT &&
-                    card.confidence != ReadConfidence.UNREADABLE &&
-                    !card.isSwipeToAccept
+            if (BuildConfig.DEBUG) {
+                Log.i(
+                    TAG,
+                    "SafeDiagnosticMode | package=$pkg | fare=₹${card.fareRupees} | minFare=₹$effectiveMinFare | " +
+                        "decision=$decision | acceptFound=$acceptFound | autoTap=DISABLED_IN_DEBUG"
+                )
             }
 
-            // 1) Start humanized auto-tap immediately.
+            // Never automatically tap Accept in DEBUG builds.
+            val tapNode = if (BuildConfig.DEBUG) {
+                null
+            } else {
+                scan.acceptNode.takeIf {
+                    isMatch &&
+                        rules.mode == EngineMode.TURBO_AUTO_ACCEPT &&
+                        card.confidence != ReadConfidence.UNREADABLE &&
+                        !card.isSwipeToAccept
+                }
+            }
+
             val tapJob = tapNode?.let { node ->
                 tapOwnsNode = true
                 scope.async {
@@ -174,13 +233,14 @@ class RideAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // 2) Await tap result and log the real ride outcome.
             val tapped: Boolean? = tapJob?.await()
             val accepted = tapped == true
             if (accepted) onAutoAccepted()
 
             val code = when {
                 accepted -> "AUTO_ACCEPTED"
+                BuildConfig.DEBUG && isMatch -> "DIAGNOSTIC_ELIGIBLE"
+                BuildConfig.DEBUG -> "DIAGNOSTIC_REJECT"
                 isMatch -> "SAFE_ALERT_MATCH"
                 else -> "SKIPPED_LOW_PAYOUT"
             }
@@ -190,7 +250,7 @@ class RideAccessibilityService : AccessibilityService() {
                 fareRupees = card.fareRupees,
                 pickupKm = card.pickupKm ?: 0f,
                 dropKm = card.dropKm ?: 0f,
-                trueRatePerKm = rate,
+                trueRatePerKm = card.trueRatePerKm,
                 dropZoneName = card.dropLocationText.ifBlank { "—" },
                 accepted = accepted,
                 statusCode = code,
@@ -198,7 +258,6 @@ class RideAccessibilityService : AccessibilityService() {
                 timestampMillis = System.currentTimeMillis()
             )
 
-            // 3) Instant voice feedback for readable rides.
             if (card.confidence != ReadConfidence.UNREADABLE) {
                 voiceAnnouncer?.announceRideDecision(
                     log = log.copy(accepted = accepted || isMatch),
@@ -227,7 +286,12 @@ class RideAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------- screen reading
 
-    private fun findRideRootFor(pkg: String): AccessibilityNodeInfo? {
+    /**
+     * Collects all window roots belonging to [pkg]. Prefers a window that already exposes
+     * an Accept candidate, but still returns the active/first window when none is found yet
+     * so screen text and fare diagnostics are still inspected.
+     */
+    private fun findInspectableRootFor(pkg: String): AccessibilityNodeInfo? {
         val candidates = ArrayList<AccessibilityNodeInfo>(4)
         rootInActiveWindow?.let { active ->
             if (active.packageName?.toString() == pkg) {
@@ -244,6 +308,8 @@ class RideAccessibilityService : AccessibilityService() {
                 recycleCompat(r)
             }
         }
+        if (candidates.isEmpty()) return null
+
         for (i in candidates.indices) {
             val candidate = candidates[i]
             if (hasAcceptCandidate(candidate)) {
@@ -253,8 +319,12 @@ class RideAccessibilityService : AccessibilityService() {
                 return candidate
             }
         }
-        candidates.forEach { recycleCompat(it) }
-        return null
+
+        // No Accept button detected yet — keep the primary window for diagnostic inspection.
+        for (j in 1 until candidates.size) {
+            recycleCompat(candidates[j])
+        }
+        return candidates[0]
     }
 
     private fun hasAcceptCandidate(root: AccessibilityNodeInfo): Boolean {
@@ -276,12 +346,31 @@ class RideAccessibilityService : AccessibilityService() {
         fun walk(node: AccessibilityNodeInfo, depth: Int) {
             if (budget <= 0 || depth > MAX_DEPTH) return
             budget--
-            val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
-            if (text.isNotEmpty() && text.length <= 120 && node.isVisibleToUser) {
-                lines += text
-                if (RideCardParser.isSwipeLabel(text)) swipe = true
-                else if (accept == null && RideCardParser.isAcceptLabel(text)) accept = node
+
+            val rawText = node.text?.toString()?.trim().orEmpty()
+            val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
+            val primaryText = rawText.ifBlank { rawDesc }
+
+            if (node.isVisibleToUser && primaryText.isNotBlank()) {
+                if (primaryText.length <= 200) {
+                    lines += primaryText
+                }
+                if (rawDesc.isNotBlank() && rawDesc != primaryText && rawDesc.length <= 200) {
+                    lines += rawDesc
+                }
+
+                if (RideCardParser.isSwipeLabel(primaryText) ||
+                    (rawDesc.isNotBlank() && RideCardParser.isSwipeLabel(rawDesc))
+                ) {
+                    swipe = true
+                } else if (accept == null &&
+                    (RideCardParser.isAcceptLabel(primaryText) ||
+                        (rawDesc.isNotBlank() && RideCardParser.isAcceptLabel(rawDesc)))
+                ) {
+                    accept = node
+                }
             }
+
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 walk(child, depth + 1)
