@@ -4,7 +4,7 @@
     android:packageNames="com.rapido.rider,com.ubercab.driver,com.olacabs.oladriver"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackSpoken"
-    android:accessibilityFlags="flagDefault"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="false"
     android:notificationTimeout="20" />

@@ -20,13 +20,13 @@ android {
     val ciVersionName = System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     val ciRefName = System.getenv("GITHUB_REF_NAME")?.trim()
-    versionCode = ciVersionCode ?: ciRunNumber ?: 24
+    versionCode = ciVersionCode ?: ciRunNumber ?: 25
     versionName = when {
       ciVersionName != null -> ciVersionName.removePrefix("v").removePrefix("V")
       !ciRefName.isNullOrBlank() && ciRefName.startsWith("v", ignoreCase = true) ->
         ciRefName.removePrefix("v").removePrefix("V")
       ciRunNumber != null -> "1.0.$ciRunNumber"
-      else -> "1.0.24"
+      else -> "1.0.25"
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

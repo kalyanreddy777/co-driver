@@ -150,15 +150,8 @@ class RideAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         val eventElapsedMs = SystemClock.elapsedRealtime()
-        val activeRootPkg = activeWindowPackageName()
-        val eventPkg = e.packageName?.toString()?.trim()
-        val pkg = AccessibilitySafetyPolicy.resolveSafeActivePackage(
-            activeRootPkg = activeRootPkg,
-            eventPkg = eventPkg,
-            selfPackage = applicationContext.packageName
-        ) ?: return
-
-        if (pkg !in activePackageNames) return
+        val pkg = e.packageName?.toString()?.trim() ?: return
+        if (pkg !in activePackageNames || isForegroundBlocked()) return
         val eventName = AccessibilityEvent.eventTypeToString(e.eventType)
 
         val recognized = GigPlatform.fromPackageName(pkg) ?: return
@@ -206,13 +199,25 @@ class RideAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isStillForeground(pkg: String): Boolean {
-        val activePkg = activeWindowPackageName()
-        return AccessibilitySafetyPolicy.isVerifiedSupportedDriverApp(
-            activeWindowPkg = activePkg,
-            eventPkg = pkg,
-            selfPackage = applicationContext.packageName
-        )
+    private fun isForegroundBlocked(): Boolean {
+        val active = activeWindowPackageName()
+        return active.isNotBlank() && AccessibilitySafetyPolicy.isPaymentOrSensitivePackage(active)
+    }
+
+    private fun scanBestWindow(pkg: String): ScreenScan? {
+        var roots = windows.mapNotNull { it.root }.filter { it.packageName?.toString() == pkg }
+        if (roots.isEmpty()) {
+            roots = listOfNotNull(rootInActiveWindow).filter { it.packageName?.toString() == pkg }
+        }
+        var best: ScreenScan? = null
+        for (root in roots) {
+            val scan = collectScreen(root, pkg)
+            if (best == null || (best.acceptNode == null &&
+                    (scan.acceptNode != null || scan.lines.size > best.lines.size))) {
+                best = scan
+            }
+        }
+        return best
     }
 
     private fun requestScan(pkg: String, eventElapsedMs: Long) {
@@ -251,37 +256,21 @@ class RideAccessibilityService : AccessibilityService() {
         val effectiveMinFare = liveMinFareOverride ?: rules.minFare
         val autoAcceptOn = isAutoAcceptAllowed()
 
-        // 1. Validate active foreground window strictly belongs to this supported driver app
-        val root = findActiveDriverRoot(pkg)
+        val scan = if (isForegroundBlocked()) null else scanBestWindow(pkg)
         val tValidationCompletedMs = SystemClock.elapsedRealtime()
-        if (root == null) {
+        if (scan == null) {
             activeOfferFingerprint = null
             postDiagnostics {
-                it.copy(
-                    detectedPackage = pkg,
-                    recognizedPlatform = platform.displayName,
-                    scanStarted = true,
-                    fareFound = false,
-                    parsedFareRupees = null,
-                    configuredMinFare = effectiveMinFare,
-                    fareEligibility = "Not scanned",
-                    acceptButtonFound = false,
-                    acceptButtonLabel = "",
-                    acceptButtonDetails = "",
-                    autoAcceptEnabled = autoAcceptOn,
+                it.copy(scanStarted = true, fareFound = false, acceptButtonFound = false,
                     actionResult = OfferActionResult.NO_ACTION.label,
-                    lastReason = "No accessible window root for $pkg"
-                )
+                    lastReason = "No readable window for $pkg")
             }
             return
         }
 
-        var acceptNode: AccessibilityNodeInfo? = null
+        val acceptNode = scan.acceptNode
         var tapOwnsNode = false
         try {
-            // 2. Single-pass node collection + platform-specific offer validation
-            val scan = collectScreen(root, pkg)
-            acceptNode = scan.acceptNode
             val acceptFound = acceptNode != null
             val validation = RideOfferValidators.validateAndParse(
                 platform = platform,
@@ -392,7 +381,7 @@ class RideAccessibilityService : AccessibilityService() {
             var finalReason = evaluation.reason
 
             if (evaluation.shouldTap && acceptNode != null) {
-                if (!isEngineRunning || BuildConfig.DEBUG || !isAutoAcceptAllowed() || !isStillForeground(pkg)) {
+                if (!isEngineRunning || BuildConfig.DEBUG || !isAutoAcceptAllowed() || isForegroundBlocked()) {
                     tapExpired = true
                     finalActionResult = OfferActionResult.NO_ACTION
                     finalReason = "Offer invalidated before tap (foreground changed or stopped)."
@@ -410,7 +399,7 @@ class RideAccessibilityService : AccessibilityService() {
                         finalActionResult = OfferActionResult.ACCEPTED
                         finalReason = "Accepted ride offer (₹${card.fareRupees})."
                     } else {
-                        tapExpired = !isStillForeground(pkg)
+                        tapExpired = isForegroundBlocked()
                         finalActionResult = OfferActionResult.NO_ACTION
                         finalReason = "Accept button click failed or offer expired — No action taken."
                     }
@@ -519,7 +508,6 @@ class RideAccessibilityService : AccessibilityService() {
             )
         } finally {
             if (!tapOwnsNode) recycleCompat(acceptNode)
-            recycleCompat(root)
         }
     }
 
@@ -535,24 +523,6 @@ class RideAccessibilityService : AccessibilityService() {
     }
 
     // --------------------------------------------------------- screen reading
-
-    /**
-     * Reads only rootInActiveWindow and ensures it strictly belongs to [pkg].
-     * Never inspects split-screen or non-active windows from unrelated apps.
-     */
-    private fun findActiveDriverRoot(pkg: String): AccessibilityNodeInfo? {
-        if (!AccessibilitySafetyPolicy.isVerifiedSupportedDriverApp(pkg, pkg, applicationContext.packageName)) {
-            return null
-        }
-        val active = rootInActiveWindow ?: return null
-        val rootPkg = active.packageName?.toString()?.trim()
-        return if (rootPkg == pkg) {
-            active
-        } else {
-            recycleCompat(active)
-            null
-        }
-    }
 
     private fun collectScreen(root: AccessibilityNodeInfo, pkg: String): ScreenScan {
         val lines = ArrayList<String>(48)
@@ -670,38 +640,15 @@ class RideAccessibilityService : AccessibilityService() {
     // --------------------------------------------------------------- clicking
 
     private fun clickAcceptImmediate(node: AccessibilityNodeInfo, expectedPkg: String): Boolean {
-        val activePkg = activeWindowPackageName()
-        val initialNodePkg = node.packageName?.toString()?.trim()
-        if (!AccessibilitySafetyPolicy.canExecuteAcceptAction(
-                activeWindowPkg = activePkg,
-                nodePkg = initialNodePkg ?: expectedPkg,
-                engineRunning = isEngineRunning,
-                isDebugBuild = BuildConfig.DEBUG,
-                autoAcceptEnabled = isAutoAcceptAllowed()
-            ) || activePkg != expectedPkg
-        ) {
-            return false
-        }
-        if (!node.refresh()) return false
-
+        if (isForegroundBlocked() || !node.refresh()) return false
         val target = resolveClickableButtonNode(node) ?: return false
-        try {
-            val targetPkg = target.packageName?.toString()?.trim()
-            if (targetPkg != expectedPkg || activeWindowPackageName() != expectedPkg) {
-                return false
-            }
-            if (!target.isVisibleToUser || !target.isEnabled || !target.isClickable) {
-                return false
-            }
-
-            val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            Log.i(TAG, "AcceptClick | pkg=$expectedPkg | method=ACTION_CLICK | result=$clicked")
-            return clicked
-        } finally {
-            if (target !== node) {
-                recycleCompat(target)
-            }
-        }
+        val targetPkg = target.packageName?.toString()?.trim()
+        if (targetPkg != expectedPkg || !AccessibilitySafetyPolicy.canExecuteAcceptAction(
+                targetPkg, targetPkg, isEngineRunning, BuildConfig.DEBUG, isAutoAcceptAllowed())
+        ) return false
+        val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        Log.i(TAG, "AcceptClick | pkg=$expectedPkg | result=$clicked")
+        return clicked
     }
 
     // ---------------------------------------------------------------- helpers
