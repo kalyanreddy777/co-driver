@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">SIdeRIde</string>
-    <string name="accessibility_service_description">SIdeRIde reads incoming ride offers on Rapido, Uber, and Ola to filter by your minimum fare and assist with fast hands-free ride decisions.</string>
+    <string name="accessibility_service_description">SIdeRIde reads visible ride-offer cards only in Rapido, Uber, and Ola to check your minimum fare and tap Accept when enabled. It never reads payment apps, OTPs, or passwords.</string>
 </resources>

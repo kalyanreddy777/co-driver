@@ -1,11 +1,9 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -22,7 +20,6 @@ import com.example.data.EngineMode
 import com.example.data.GigPlatform
 import com.example.data.RideLogEntity
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,14 +30,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.random.Random
 
 data class DiagnosticSnapshot(
     val serviceConnected: Boolean = false,
@@ -155,18 +150,16 @@ class RideAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         val eventElapsedMs = SystemClock.elapsedRealtime()
-        val pkg = resolveForegroundPackage(e)
+        val activeRootPkg = activeWindowPackageName()
+        val eventPkg = e.packageName?.toString()?.trim()
+        val pkg = AccessibilitySafetyPolicy.resolveSafeActivePackage(
+            activeRootPkg = activeRootPkg,
+            eventPkg = eventPkg,
+            selfPackage = applicationContext.packageName
+        ) ?: return
+
+        if (pkg !in activePackageNames) return
         val eventName = AccessibilityEvent.eventTypeToString(e.eventType)
-
-        // Ignore own UI, Android system UI, and non-ride apps immediately without blocking callback.
-        if (pkg.isBlank() || pkg == applicationContext.packageName || pkg == "com.android.systemui") {
-            return
-        }
-
-        if (pkg !in activePackageNames) {
-            // Do not overwrite diagnostics with unrelated apps or scan non-ride packages.
-            return
-        }
 
         val recognized = GigPlatform.fromPackageName(pkg) ?: return
         val nowWallMs = System.currentTimeMillis()
@@ -204,20 +197,6 @@ class RideAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun resolveForegroundPackage(e: AccessibilityEvent): String {
-        val activeRootPkg = activeWindowPackageName()
-        val eventPkg = e.packageName?.toString()?.trim().orEmpty()
-
-        if (activeRootPkg.isNotBlank()) {
-            // Allow an incoming overlay offer from a supported ride app only if the event came from it.
-            if (eventPkg in activePackageNames && hasWindowForPackage(eventPkg)) {
-                return eventPkg
-            }
-            return activeRootPkg
-        }
-        return eventPkg
-    }
-
     private fun activeWindowPackageName(): String {
         val active = rootInActiveWindow ?: return ""
         return try {
@@ -227,35 +206,13 @@ class RideAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun hasWindowForPackage(pkg: String): Boolean {
-        for (w in windows) {
-            val r = w.root ?: continue
-            val p = try {
-                r.packageName?.toString()?.trim().orEmpty()
-            } finally {
-                recycleCompat(r)
-            }
-            if (p == pkg) return true
-        }
-        return false
-    }
-
     private fun isStillForeground(pkg: String): Boolean {
         val activePkg = activeWindowPackageName()
-        if (activePkg == pkg) return true
-        return activePkg.isBlank() && hasWindowForPackage(pkg) ||
-            (activePkg in activePackageNames && activePkg == pkg) ||
-            hasVisibleTopLayerWindow(pkg)
-    }
-
-    private fun hasVisibleTopLayerWindow(pkg: String): Boolean {
-        val topWindow = windows.maxByOrNull { it.layer } ?: return false
-        val root = topWindow.root ?: return false
-        return try {
-            root.packageName?.toString()?.trim() == pkg
-        } finally {
-            recycleCompat(root)
-        }
+        return AccessibilitySafetyPolicy.isVerifiedSupportedDriverApp(
+            activeWindowPkg = activePkg,
+            eventPkg = pkg,
+            selfPackage = applicationContext.packageName
+        )
     }
 
     private fun requestScan(pkg: String, eventElapsedMs: Long) {
@@ -294,8 +251,8 @@ class RideAccessibilityService : AccessibilityService() {
         val effectiveMinFare = liveMinFareOverride ?: rules.minFare
         val autoAcceptOn = isAutoAcceptAllowed()
 
-        // 1. Validate foreground & pick topmost window for this app in one pass
-        val root = findTopWindowRootFor(pkg)
+        // 1. Validate active foreground window strictly belongs to this supported driver app
+        val root = findActiveDriverRoot(pkg)
         val tValidationCompletedMs = SystemClock.elapsedRealtime()
         if (root == null) {
             activeOfferFingerprint = null
@@ -443,7 +400,7 @@ class RideAccessibilityService : AccessibilityService() {
                     tapOwnsNode = true
                     tAcceptAttemptedMs = SystemClock.elapsedRealtime()
                     val clicked = try {
-                        clickAcceptImmediate(acceptNode)
+                        clickAcceptImmediate(acceptNode, pkg)
                     } finally {
                         recycleCompat(acceptNode)
                     }
@@ -580,29 +537,16 @@ class RideAccessibilityService : AccessibilityService() {
     // --------------------------------------------------------- screen reading
 
     /**
-     * Picks the topmost visible window belonging strictly to [pkg] in one pass without
-     * running redundant accessibility IPC searches beforehand.
+     * Reads only rootInActiveWindow and ensures it strictly belongs to [pkg].
+     * Never inspects split-screen or non-active windows from unrelated apps.
      */
-    private fun findTopWindowRootFor(pkg: String): AccessibilityNodeInfo? {
-        val matchingWindows = windows
-            .filter { w ->
-                val r = w.root ?: return@filter false
-                val matches = r.packageName?.toString()?.trim() == pkg
-                if (!matches) recycleCompat(r)
-                matches
-            }
-            .sortedByDescending { it.layer }
-
-        if (matchingWindows.isNotEmpty()) {
-            val top = matchingWindows.first().root
-            for (i in 1 until matchingWindows.size) {
-                recycleCompat(matchingWindows[i].root)
-            }
-            if (top != null) return top
+    private fun findActiveDriverRoot(pkg: String): AccessibilityNodeInfo? {
+        if (!AccessibilitySafetyPolicy.isVerifiedSupportedDriverApp(pkg, pkg, applicationContext.packageName)) {
+            return null
         }
-
         val active = rootInActiveWindow ?: return null
-        return if (active.packageName?.toString()?.trim() == pkg) {
+        val rootPkg = active.packageName?.toString()?.trim()
+        return if (rootPkg == pkg) {
             active
         } else {
             recycleCompat(active)
@@ -624,6 +568,9 @@ class RideAccessibilityService : AccessibilityService() {
 
         fun walk(node: AccessibilityNodeInfo, depth: Int) {
             if (budget <= 0 || depth > MAX_DEPTH) return
+            if (node.isPassword) return
+            val nodePkg = node.packageName?.toString()?.trim()
+            if (!nodePkg.isNullOrBlank() && nodePkg != pkg) return
             budget--
             visited++
 
@@ -722,67 +669,39 @@ class RideAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------------- clicking
 
-    private suspend fun clickAcceptImmediate(node: AccessibilityNodeInfo): Boolean {
-        if (!isEngineRunning || BuildConfig.DEBUG || !isAutoAcceptAllowed()) return false
+    private fun clickAcceptImmediate(node: AccessibilityNodeInfo, expectedPkg: String): Boolean {
+        val activePkg = activeWindowPackageName()
+        val initialNodePkg = node.packageName?.toString()?.trim()
+        if (!AccessibilitySafetyPolicy.canExecuteAcceptAction(
+                activeWindowPkg = activePkg,
+                nodePkg = initialNodePkg ?: expectedPkg,
+                engineRunning = isEngineRunning,
+                isDebugBuild = BuildConfig.DEBUG,
+                autoAcceptEnabled = isAutoAcceptAllowed()
+            ) || activePkg != expectedPkg
+        ) {
+            return false
+        }
         if (!node.refresh()) return false
 
         val target = resolveClickableButtonNode(node) ?: return false
         try {
+            val targetPkg = target.packageName?.toString()?.trim()
+            if (targetPkg != expectedPkg || activeWindowPackageName() != expectedPkg) {
+                return false
+            }
             if (!target.isVisibleToUser || !target.isEnabled || !target.isClickable) {
                 return false
             }
 
-            if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                Log.i(TAG, "AcceptClick | method=ACTION_CLICK | result=success")
-                return true
-            }
-
-            Log.w(TAG, "AcceptClick | method=ACTION_CLICK | result=false")
-            if (!target.refresh() || !target.isVisibleToUser || !target.isEnabled) {
-                return false
-            }
-
-            val verifiedBounds = Rect()
-            target.getBoundsInScreen(verifiedBounds)
-            if (!isValidButtonBounds(verifiedBounds)) return false
-
-            val gestureResult = performTargetedGestureOnBounds(verifiedBounds)
-            Log.i(TAG, "AcceptClick | method=TARGETED_GESTURE | result=$gestureResult | bounds=${verifiedBounds.toShortString()}")
-            return gestureResult
+            val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            Log.i(TAG, "AcceptClick | pkg=$expectedPkg | method=ACTION_CLICK | result=$clicked")
+            return clicked
         } finally {
             if (target !== node) {
                 recycleCompat(target)
             }
         }
-    }
-
-    private suspend fun performTargetedGestureOnBounds(bounds: Rect): Boolean {
-        val x = bounds.exactCenterX()
-        val y = bounds.exactCenterY()
-        val strokeDuration = Random.nextLong(MIN_TOUCH_STROKE_MS, MAX_TOUCH_STROKE_MS + 1)
-        val path = Path().apply {
-            moveTo(x, y)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, strokeDuration))
-            .build()
-
-        val deferred = CompletableDeferred<Boolean>()
-        val dispatched = dispatchGesture(
-            gesture,
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    deferred.complete(true)
-                }
-
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    deferred.complete(false)
-                }
-            },
-            mainHandler
-        )
-        if (!dispatched) return false
-        return withTimeoutOrNull(1500L) { deferred.await() } ?: false
     }
 
     // ---------------------------------------------------------------- helpers
@@ -877,9 +796,6 @@ class RideAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "RideAccessibilitySvc"
         private const val KEY_AUTO_DATE = "today_auto_accept_date"
-
-        const val MIN_TOUCH_STROKE_MS = 45L
-        const val MAX_TOUCH_STROKE_MS = 95L
 
         private const val MIN_SCAN_GAP_MS = 25L
         private const val MAX_NODES = 1200

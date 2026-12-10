@@ -45,10 +45,10 @@ class EngineKeepAliveService : Service() {
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Co-Pilot Engine Status",
+                "SIdeRIde Engine Status",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Shows when Co-Pilot auto-accept engine is active"
+                description = "Shows when SIdeRIde engine is active for supported driver apps"
                 setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
@@ -68,7 +68,7 @@ class EngineKeepAliveService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Co-Pilot Active")
+            .setContentTitle("SIdeRIde Active")
             .setContentText("Monitoring ride offers in background")
             .setOngoing(true)
             .setSilent(true)
