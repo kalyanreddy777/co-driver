@@ -16,14 +16,17 @@ android {
     applicationId = "com.aistudio.gigcopilot.rvkxmp"
     minSdk = 30
     targetSdk = 36
+    val ciVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+    val ciVersionName = System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     val ciRefName = System.getenv("GITHUB_REF_NAME")?.trim()
-    versionCode = ciRunNumber ?: 23
+    versionCode = ciVersionCode ?: ciRunNumber ?: 24
     versionName = when {
+      ciVersionName != null -> ciVersionName.removePrefix("v").removePrefix("V")
       !ciRefName.isNullOrBlank() && ciRefName.startsWith("v", ignoreCase = true) ->
         ciRefName.removePrefix("v").removePrefix("V")
       ciRunNumber != null -> "1.0.$ciRunNumber"
-      else -> "1.0.23"
+      else -> "1.0.24"
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -33,10 +36,10 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/sideride-release.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {

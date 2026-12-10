@@ -34,7 +34,7 @@ import java.util.Locale
 data class CoPilotUiState(
     val engineRunning: Boolean = false,
     val minPayoutRupees: Int = CoPilotRepository.DEFAULT_MIN_PAYOUT,
-    val autoAcceptEnabled: Boolean = false,
+    val autoAcceptEnabled: Boolean = CoPilotRepository.DEFAULT_AUTO_ACCEPT_ENABLED,
     val accessibilityGranted: Boolean = false,
     val todayRideLogs: List<RideLogEntity> = emptyList(),
     val todayProfitRupees: Int = 0,

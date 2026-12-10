@@ -53,7 +53,7 @@ data class DiagnosticSnapshot(
     val acceptButtonFound: Boolean? = null,
     val acceptButtonLabel: String = "",
     val acceptButtonDetails: String = "",
-    val autoAcceptEnabled: Boolean = false,
+    val autoAcceptEnabled: Boolean = CoPilotRepository.DEFAULT_AUTO_ACCEPT_ENABLED,
     val actionResult: String = OfferActionResult.NO_ACTION.label,
     val lastReason: String = "",
     val stageLatencySummary: String = "—",
@@ -63,7 +63,7 @@ data class DiagnosticSnapshot(
 private data class Rules(
     val minFare: Int = CoPilotRepository.DEFAULT_MIN_PAYOUT,
     val voiceEnabled: Boolean = true,
-    val autoAcceptEnabled: Boolean = false,
+    val autoAcceptEnabled: Boolean = CoPilotRepository.DEFAULT_AUTO_ACCEPT_ENABLED,
     val mode: EngineMode = EngineMode.TURBO_AUTO_ACCEPT
 )
 
@@ -715,7 +715,10 @@ class RideAccessibilityService : AccessibilityService() {
         return Rules(
             minFare = prefs.getInt(CoPilotRepository.KEY_MIN_PAYOUT, CoPilotRepository.DEFAULT_MIN_PAYOUT),
             voiceEnabled = prefs.getBoolean(CoPilotRepository.KEY_TTS_ENABLED, true),
-            autoAcceptEnabled = prefs.getBoolean(CoPilotRepository.KEY_AUTO_ACCEPT_ENABLED, false),
+            autoAcceptEnabled = prefs.getBoolean(
+                CoPilotRepository.KEY_AUTO_ACCEPT_ENABLED,
+                CoPilotRepository.DEFAULT_AUTO_ACCEPT_ENABLED
+            ),
             mode = runCatching { EngineMode.valueOf(modeName ?: "") }.getOrDefault(EngineMode.TURBO_AUTO_ACCEPT)
         )
     }
@@ -835,7 +838,7 @@ class RideAccessibilityService : AccessibilityService() {
                 serviceConnected = isServiceActive,
                 engineRunning = isEngineRunning && isServiceActive,
                 configuredMinFare = liveMinFareOverride ?: CoPilotRepository.DEFAULT_MIN_PAYOUT,
-                autoAcceptEnabled = liveAutoAcceptOverride ?: false
+                autoAcceptEnabled = liveAutoAcceptOverride ?: CoPilotRepository.DEFAULT_AUTO_ACCEPT_ENABLED
             )
         }
 
@@ -886,7 +889,10 @@ class RideAccessibilityService : AccessibilityService() {
                 CoPilotRepository.KEY_MIN_PAYOUT,
                 CoPilotRepository.DEFAULT_MIN_PAYOUT
             )
-            val autoAccept = prefs.getBoolean(CoPilotRepository.KEY_AUTO_ACCEPT_ENABLED, false)
+            val autoAccept = prefs.getBoolean(
+                CoPilotRepository.KEY_AUTO_ACCEPT_ENABLED,
+                CoPilotRepository.DEFAULT_AUTO_ACCEPT_ENABLED
+            )
             liveMinFareOverride = minFare
             liveAutoAcceptOverride = autoAccept
             activePackageNames = SUPPORTED_GIG_PACKAGES

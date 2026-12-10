@@ -24,7 +24,7 @@ class CoPilotRepository(
     val minPayoutRupees: StateFlow<Int> = _minPayoutRupees.asStateFlow()
 
     private val _autoAcceptEnabled = MutableStateFlow(
-        prefs.getBoolean(KEY_AUTO_ACCEPT_ENABLED, false)
+        prefs.getBoolean(KEY_AUTO_ACCEPT_ENABLED, DEFAULT_AUTO_ACCEPT_ENABLED)
     )
     val autoAcceptEnabled: StateFlow<Boolean> = _autoAcceptEnabled.asStateFlow()
 
@@ -116,6 +116,7 @@ class CoPilotRepository(
         const val KEY_ACTIVE_TRIP_PLATFORM = "active_trip_platform_id"
 
         const val DEFAULT_MIN_PAYOUT = 100
+        const val DEFAULT_AUTO_ACCEPT_ENABLED = true
         const val MIN_PAYOUT_FLOOR = 20
         const val MAX_PAYOUT_CEIL = 500
 

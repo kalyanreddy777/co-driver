@@ -1,5 +1,6 @@
 package com.example.service
 
+import com.example.data.CoPilotRepository
 import com.example.data.GigPlatform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -188,5 +189,6 @@ class PaymentSafetyAndPolicyTest {
         assertEquals("తక్కువ రేటు, స్కిప్", VoiceAnnouncer.formatRideSkippedPhrase())
         assertEquals(1.18f, VoiceAnnouncer.SPEECH_RATE, 0.001f)
         assertEquals(0.95f, VoiceAnnouncer.MALE_VOICE_PITCH, 0.001f)
+        assertTrue(CoPilotRepository.DEFAULT_AUTO_ACCEPT_ENABLED)
     }
 }
