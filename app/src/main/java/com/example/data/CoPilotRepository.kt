@@ -43,7 +43,7 @@ class CoPilotRepository(
     }
 
     fun getSelectedPackageNames(): Set<String> {
-        return GigPlatform.entries.map { it.packageName }.toSet()
+        return com.example.service.RideOfferValidators.SUPPORTED_RIDE_PACKAGES
     }
 
     fun setEngineRunning(running: Boolean) {

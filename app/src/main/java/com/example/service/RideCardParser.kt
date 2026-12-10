@@ -20,17 +20,6 @@ data class ParsedRideCard(
 
 object RideCardParser {
 
-    private val FARE_PREFIX = Regex("""(?:₹|rs\.?|inr)\s*(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
-    private val FARE_SUFFIX = Regex("""(\d+(?:,\d{2,3})*(?:\.\d{1,2})?)\s*(?:₹|rs\.?|inr)\b""", RegexOption.IGNORE_CASE)
-    private val DISTANCE = Regex(
-        """(\d+(?:\.\d+)?)\s*(km|kms|kilometers?|kilometres?|m|meters?|metres?)\b""",
-        RegexOption.IGNORE_CASE
-    )
-    private val DROP_LINE = Regex("""^(drop[- ]?off|drop|destination)\b""", RegexOption.IGNORE_CASE)
-
-    private val FARE_WORDS = listOf("fare", "earn", "payout", "you get", "cash")
-    private val NOT_FARE_WORDS = listOf("bonus", "incentive", "boost", "wallet", "balance", "today", "weekly", "target")
-
     val ACCEPT_WORDS = listOf("accept", "confirm", "అంగీకరించండి")
     private val NON_ACCEPT_WORDS = listOf(
         "decline", "reject", "skip", "cancel", "ignore", "close", "dismiss",
@@ -68,45 +57,19 @@ object RideCardParser {
         return ENGLISH_ACCEPT_START.matches(normalized)
     }
 
-    fun parse(platform: GigPlatform, pkg: String, lines: List<String>, swipe: Boolean): ParsedRideCard? {
-        val fare = pickFare(lines) ?: return null
-        return ParsedRideCard(
-            pkg, platform, fare,
-            pickupKm = null, dropKm = null,
-            dropLocationText = extractDropText(lines),
-            isSwipeToAccept = swipe,
-            confidence = ReadConfidence.FARE_ONLY
-        )
-    }
-
-    private fun pickFare(lines: List<String>): Int? {
-        val found = mutableListOf<Pair<Int, Boolean>>()
-        for (line in lines) {
-            val lower = line.lowercase()
-            if (NOT_FARE_WORDS.any { lower.contains(it) }) continue
-            val hasFareWord = FARE_WORDS.any { lower.contains(it) }
-            val raws = FARE_PREFIX.findAll(line).map { it.groupValues[1] } +
-                FARE_SUFFIX.findAll(line).map { it.groupValues[1] }
-            for (raw in raws) {
-                val v = raw.replace(",", "").toDoubleOrNull()?.toInt() ?: continue
-                if (v in 10..10000) found += v to hasFareWord
-            }
-        }
-        if (found.isEmpty()) return null
-        found.firstOrNull { it.second }?.let { return it.first }
-        // Swayam takes the first fare it finds. Lines with bonus/incentive/wallet words are already skipped above.
-        return found.first().first
-    }
-
-    private fun extractDropText(lines: List<String>): String {
-        for ((i, raw) in lines.withIndex()) {
-            val line = raw.trim()
-            val m = DROP_LINE.find(line) ?: continue
-            val rest = line.drop(m.value.length).trimStart(':', '-', '–', ' ')
-            if (rest.length >= 3 && !DISTANCE.containsMatchIn(rest) && !FARE_PREFIX.containsMatchIn(rest)) return rest
-            val next = lines.getOrNull(i + 1)?.trim().orEmpty()
-            if (next.length >= 3 && !DISTANCE.containsMatchIn(next) && !FARE_PREFIX.containsMatchIn(next) && !isAcceptLabel(next)) return next
-        }
-        return ""
+    fun parse(
+        platform: GigPlatform,
+        pkg: String,
+        lines: List<String>,
+        swipe: Boolean,
+        hasAcceptButton: Boolean = true
+    ): ParsedRideCard? {
+        return RideOfferValidators.validateAndParse(
+            platform = platform,
+            pkg = pkg,
+            lines = lines,
+            hasAcceptButton = hasAcceptButton,
+            swipe = swipe
+        ).parsedCard
     }
 }

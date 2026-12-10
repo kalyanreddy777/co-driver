@@ -498,6 +498,14 @@ private fun DiagnosticStatusCard(
                 value = diagnostic.actionResult
             )
             DiagnosticRow(
+                label = "Total Latency",
+                value = diagnostic.totalLatencyMs?.let { "${it} ms" } ?: "—"
+            )
+            DiagnosticRow(
+                label = "Stage Latencies",
+                value = diagnostic.stageLatencySummary
+            )
+            DiagnosticRow(
                 label = "Reason",
                 value = diagnostic.lastReason.ifBlank { "None" }
             )

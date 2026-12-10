@@ -24,11 +24,10 @@ import com.example.data.RideLogEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,7 +60,9 @@ data class DiagnosticSnapshot(
     val acceptButtonDetails: String = "",
     val autoAcceptEnabled: Boolean = false,
     val actionResult: String = OfferActionResult.NO_ACTION.label,
-    val lastReason: String = ""
+    val lastReason: String = "",
+    val stageLatencySummary: String = "—",
+    val totalLatencyMs: Long? = null
 )
 
 private data class Rules(
@@ -78,6 +79,7 @@ private class ScreenScan(
     val acceptClassName: String,
     val acceptClickable: Boolean,
     val acceptBounds: Rect?,
+    val acceptIdentifiedAtMs: Long,
     val swipe: Boolean,
     val visitedNodes: Int
 )
@@ -91,6 +93,7 @@ class RideAccessibilityService : AccessibilityService() {
         }.apply { name = "ride-scan" }
     }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + workerDispatcher)
+    private val postActionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var voiceAnnouncer: VoiceAnnouncer? = null
@@ -110,12 +113,13 @@ class RideAccessibilityService : AccessibilityService() {
 
     private val scanInFlight = AtomicBoolean(false)
     @Volatile private var pendingPkg: String? = null
+    @Volatile private var pendingEventElapsedMs: Long = 0L
     @Volatile private var lastScanStartMs = 0L
     private var trailingPkg: String? = null
+    private var trailingEventElapsedMs: Long = 0L
     private val trailingScan = Runnable {
         trailingPkg?.let { p ->
-            Log.d(TAG, "Trailing scan triggered | package=$p")
-            requestScan(p)
+            requestScan(p, trailingEventElapsedMs)
         }
     }
 
@@ -150,43 +154,32 @@ class RideAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
-        val pkg = resolveEventPackage(e)
+        val eventElapsedMs = SystemClock.elapsedRealtime()
+        val pkg = resolveForegroundPackage(e)
         val eventName = AccessibilityEvent.eventTypeToString(e.eventType)
-        val nowMs = System.currentTimeMillis()
 
-        // Do not overwrite another app's diagnostic snapshot with Co-Driver's own UI or SystemUI shade events.
-        if (pkg == applicationContext.packageName || pkg == "com.android.systemui") {
+        // Ignore own UI, Android system UI, and non-ride apps immediately without blocking callback.
+        if (pkg.isBlank() || pkg == applicationContext.packageName || pkg == "com.android.systemui") {
             return
         }
 
-        val recognized = if (pkg.isNotBlank()) GigPlatform.fromPackageName(pkg) else null
-        val isRapidoPkg = pkg.contains("rapido", ignoreCase = true)
-
-        if (pkg.isNotBlank()) {
-            _diagnostics.update { current ->
-                current.copy(
-                    serviceConnected = isServiceActive,
-                    engineRunning = isEngineRunning,
-                    detectedPackage = pkg,
-                    recognizedPlatform = recognized?.displayName ?: "Unrecognized",
-                    lastEventReceived = true,
-                    lastEventType = eventName,
-                    lastEventTimeMillis = nowMs
-                )
-            }
+        if (pkg !in activePackageNames) {
+            // Do not overwrite diagnostics with unrelated apps or scan non-ride packages.
+            return
         }
 
-        if (isRapidoPkg) {
-            Log.i(
-                TAG,
-                "Rapido package detected | package=$pkg | recognizedPlatform=${recognized?.name ?: "UNRECOGNIZED"}"
+        val recognized = GigPlatform.fromPackageName(pkg) ?: return
+        val nowWallMs = System.currentTimeMillis()
+        _diagnostics.update { current ->
+            current.copy(
+                serviceConnected = isServiceActive,
+                engineRunning = isEngineRunning,
+                detectedPackage = pkg,
+                recognizedPlatform = recognized.displayName,
+                lastEventReceived = true,
+                lastEventType = eventName,
+                lastEventTimeMillis = nowWallMs
             )
-            Log.i(
-                TAG,
-                "Rapido accessibility event received | package=$pkg | eventType=$eventName | engineRunning=$isEngineRunning"
-            )
-        } else {
-            Log.d(TAG, "Event | package=$pkg | eventType=$eventName | engineRunning=$isEngineRunning")
         }
 
         if (!isEngineRunning) {
@@ -197,63 +190,32 @@ class RideAccessibilityService : AccessibilityService() {
                     lastReason = "Engine is stopped"
                 )
             }
-            Log.w(TAG, "Scanning skipped | reason=engine_is_OFF | package=$pkg | eventType=$eventName")
-            return
-        }
-
-        if (pkg.isBlank()) {
-            Log.d(TAG, "Scanning skipped | reason=blank_package_name | eventType=$eventName")
-            return
-        }
-
-        if (pkg !in activePackageNames) {
-            _diagnostics.update {
-                it.copy(
-                    scanStarted = false,
-                    actionResult = OfferActionResult.NO_ACTION.label,
-                    lastReason = "Unsupported app: $pkg"
-                )
-            }
-            if (isRapidoPkg) {
-                Log.w(
-                    TAG,
-                    "Scanning skipped | reason=rapido_package_not_in_active_set | package=$pkg | expected=${GigPlatform.RAPIDO.packageName} | activePackages=$activePackageNames"
-                )
-            } else {
-                Log.d(TAG, "Scanning skipped | reason=unsupported_package | package=$pkg | eventType=$eventName")
-            }
             return
         }
 
         val nowUptime = SystemClock.uptimeMillis()
         if (nowUptime - lastScanStartMs >= MIN_SCAN_GAP_MS) {
-            Log.d(TAG, "Ride-screen scan requested | package=$pkg | eventType=$eventName")
-            requestScan(pkg)
+            requestScan(pkg, eventElapsedMs)
         } else {
             trailingPkg = pkg
+            trailingEventElapsedMs = eventElapsedMs
             mainHandler.removeCallbacks(trailingScan)
             mainHandler.postDelayed(trailingScan, MIN_SCAN_GAP_MS)
-            Log.d(TAG, "Scanning throttled | reason=min_scan_gap | trailingScheduledMs=$MIN_SCAN_GAP_MS | package=$pkg")
         }
     }
 
-    private fun resolveEventPackage(e: AccessibilityEvent): String {
-        val fromEvent = e.packageName?.toString()?.trim().orEmpty()
-        if (fromEvent.isNotBlank()) return fromEvent
+    private fun resolveForegroundPackage(e: AccessibilityEvent): String {
+        val activeRootPkg = activeWindowPackageName()
+        val eventPkg = e.packageName?.toString()?.trim().orEmpty()
 
-        val fromActive = activeWindowPackageName()
-        if (fromActive.isNotBlank()) return fromActive
-
-        for (w in windows) {
-            val r = w.root ?: continue
-            val p = try {
-                r.packageName?.toString()?.trim().orEmpty()
-            } finally {
-                recycleCompat(r)
+        if (activeRootPkg.isNotBlank()) {
+            // Allow an incoming overlay offer from a supported ride app only if the event came from it.
+            if (eventPkg in activePackageNames && hasWindowForPackage(eventPkg)) {
+                return eventPkg
             }
-            if (p in activePackageNames) return p
+            return activeRootPkg
         }
-        return ""
+        return eventPkg
     }
 
     private fun activeWindowPackageName(): String {
@@ -265,31 +227,58 @@ class RideAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun requestScan(pkg: String) {
+    private fun hasWindowForPackage(pkg: String): Boolean {
+        for (w in windows) {
+            val r = w.root ?: continue
+            val p = try {
+                r.packageName?.toString()?.trim().orEmpty()
+            } finally {
+                recycleCompat(r)
+            }
+            if (p == pkg) return true
+        }
+        return false
+    }
+
+    private fun isStillForeground(pkg: String): Boolean {
+        val activePkg = activeWindowPackageName()
+        if (activePkg == pkg) return true
+        return activePkg.isBlank() && hasWindowForPackage(pkg) ||
+            (activePkg in activePackageNames && activePkg == pkg) ||
+            hasVisibleTopLayerWindow(pkg)
+    }
+
+    private fun hasVisibleTopLayerWindow(pkg: String): Boolean {
+        val topWindow = windows.maxByOrNull { it.layer } ?: return false
+        val root = topWindow.root ?: return false
+        return try {
+            root.packageName?.toString()?.trim() == pkg
+        } finally {
+            recycleCompat(root)
+        }
+    }
+
+    private fun requestScan(pkg: String, eventElapsedMs: Long) {
         if (!scanInFlight.compareAndSet(false, true)) {
             pendingPkg = pkg
-            Log.d(TAG, "Scanning queued | reason=scan_already_in_flight | package=$pkg")
+            pendingEventElapsedMs = eventElapsedMs
             return
         }
         lastScanStartMs = SystemClock.uptimeMillis()
         scope.launch {
             try {
-                scanAndDecide(pkg)
+                scanAndDecide(pkg, eventElapsedMs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _diagnostics.update {
-                    it.copy(
-                        actionResult = OfferActionResult.NO_ACTION.label,
-                        lastReason = "Scan error: ${e.message ?: "unknown"}"
-                    )
-                }
                 Log.w(TAG, "Scan failed | package=$pkg | error=${e.message}")
             } finally {
                 scanInFlight.set(false)
                 pendingPkg?.let { p ->
+                    val ts = pendingEventElapsedMs
                     pendingPkg = null
-                    mainHandler.post { requestScan(p) }
+                    pendingEventElapsedMs = 0L
+                    mainHandler.post { requestScan(p, ts) }
                 }
             }
         }
@@ -297,47 +286,28 @@ class RideAccessibilityService : AccessibilityService() {
 
     // ------------------------------------------------------------- the brain
 
-    private suspend fun scanAndDecide(pkg: String) {
-        if (!isEngineRunning) {
-            Log.d(TAG, "Scanning aborted | reason=engine_is_OFF | package=$pkg")
-            return
-        }
-        val platform = GigPlatform.fromPackageName(pkg)
-        if (platform == null) {
-            _diagnostics.update {
-                it.copy(
-                    scanStarted = false,
-                    actionResult = OfferActionResult.NO_ACTION.label,
-                    lastReason = "Unknown platform: $pkg"
-                )
-            }
-            Log.w(TAG, "Scanning skipped | reason=unknown_platform_package | package=$pkg")
-            return
-        }
+    private suspend fun scanAndDecide(pkg: String, tEventReceivedMs: Long) {
+        if (!isEngineRunning) return
+        val platform = GigPlatform.fromPackageName(pkg) ?: return
+        if (pkg !in RideOfferValidators.SUPPORTED_RIDE_PACKAGES) return
 
         val effectiveMinFare = liveMinFareOverride ?: rules.minFare
         val autoAcceptOn = isAutoAcceptAllowed()
 
-        _diagnostics.update {
-            it.copy(
-                detectedPackage = pkg,
-                recognizedPlatform = platform.displayName,
-                scanStarted = true,
-                configuredMinFare = effectiveMinFare,
-                autoAcceptEnabled = autoAcceptOn
-            )
-        }
-        Log.i(TAG, "Ride screen scan started | package=$pkg | platform=${platform.displayName}")
-
-        val root = findInspectableRootFor(pkg)
+        // 1. Validate foreground & pick topmost window for this app in one pass
+        val root = findTopWindowRootFor(pkg)
+        val tValidationCompletedMs = SystemClock.elapsedRealtime()
         if (root == null) {
             activeOfferFingerprint = null
-            _diagnostics.update {
+            postDiagnostics {
                 it.copy(
+                    detectedPackage = pkg,
+                    recognizedPlatform = platform.displayName,
+                    scanStarted = true,
                     fareFound = false,
                     parsedFareRupees = null,
                     configuredMinFare = effectiveMinFare,
-                    fareEligibility = FareEligibility.UNREADABLE.label,
+                    fareEligibility = "Not scanned",
                     acceptButtonFound = false,
                     acceptButtonLabel = "",
                     acceptButtonDetails = "",
@@ -346,38 +316,35 @@ class RideAccessibilityService : AccessibilityService() {
                     lastReason = "No accessible window root for $pkg"
                 )
             }
-            Log.w(TAG, "Scanning skipped | reason=no_window_root | package=$pkg (${platform.displayName})")
             return
         }
 
         var acceptNode: AccessibilityNodeInfo? = null
         var tapOwnsNode = false
         try {
+            // 2. Single-pass node collection + platform-specific offer validation
             val scan = collectScreen(root, pkg)
             acceptNode = scan.acceptNode
             val acceptFound = acceptNode != null
-            val acceptDetails = if (acceptFound && scan.acceptBounds != null) {
-                val shortClass = scan.acceptClassName.substringAfterLast('.').ifBlank { scan.acceptClassName }
-                "$shortClass • clickable=${scan.acceptClickable} • ${scan.acceptBounds.toShortString()}"
-            } else {
-                ""
-            }
-            val card = RideCardParser.parse(platform, pkg, scan.lines, scan.swipe)
-
-            val fareFound = card != null
-            val parsedFare = card?.fareRupees
-            val rideScreenDetected = acceptFound || fareFound
-
-            Log.d(
-                TAG,
-                "ExtractedText | package=$pkg | visitedNodes=${scan.visitedNodes} | lines=${scan.lines.size} | text=${scan.lines.joinToString(" || ")}"
+            val validation = RideOfferValidators.validateAndParse(
+                platform = platform,
+                pkg = pkg,
+                lines = scan.lines,
+                hasAcceptButton = acceptFound,
+                swipe = scan.swipe
             )
+            val tFareExtractedMs = SystemClock.elapsedRealtime()
 
-            // Reset active offer tracking once the ride offer disappears from screen.
-            if (!rideScreenDetected) {
+            // Non-ride screen (referral, notification, wallet, home/map, searching): do nothing, no log, no TTS!
+            if (!validation.isGenuineOffer) {
                 activeOfferFingerprint = null
-                _diagnostics.update {
+                val valMs = (tValidationCompletedMs - tEventReceivedMs).coerceAtLeast(0L)
+                val extractMs = (tFareExtractedMs - tValidationCompletedMs).coerceAtLeast(0L)
+                val totalMs = (tFareExtractedMs - tEventReceivedMs).coerceAtLeast(0L)
+                postDiagnostics {
                     it.copy(
+                        detectedPackage = pkg,
+                        recognizedPlatform = platform.displayName,
                         scanStarted = true,
                         fareFound = false,
                         parsedFareRupees = null,
@@ -388,13 +355,16 @@ class RideAccessibilityService : AccessibilityService() {
                         acceptButtonDetails = "",
                         autoAcceptEnabled = autoAcceptOn,
                         actionResult = OfferActionResult.NO_ACTION.label,
-                        lastReason = "No ride offer on screen — No action taken."
+                        lastReason = validation.rejectionReason.ifBlank { "Not a genuine ride offer." },
+                        stageLatencySummary = "val=${valMs}ms • scan=${extractMs}ms",
+                        totalLatencyMs = totalMs
                     )
                 }
-                Log.d(TAG, "Decision skipped | reason=no_ride_offer_on_screen | package=$pkg")
                 return
             }
 
+            val card = validation.parsedCard
+            val parsedFare = card?.fareRupees
             val fingerprint = if (card != null) {
                 AutoAcceptEvaluator.buildOfferFingerprint(
                     packageName = pkg,
@@ -407,6 +377,7 @@ class RideAccessibilityService : AccessibilityService() {
                 ""
             }
 
+            // 3. Evaluate minimum fare & deduplication
             val evaluation = AutoAcceptEvaluator.evaluate(
                 fareRupees = parsedFare,
                 minFare = effectiveMinFare,
@@ -418,18 +389,24 @@ class RideAccessibilityService : AccessibilityService() {
                 offerFingerprint = fingerprint,
                 lastProcessedFingerprint = activeOfferFingerprint
             )
+            val tDecisionCompletedMs = SystemClock.elapsedRealtime()
 
             if (evaluation.isDuplicate) {
-                Log.d(
-                    TAG,
-                    "Decision skipped | reason=duplicate_offer_fingerprint | package=$pkg | fare=$parsedFare"
-                )
                 return
             }
 
+            val acceptDetails = if (acceptFound && scan.acceptBounds != null) {
+                val shortClass = scan.acceptClassName.substringAfterLast('.').ifBlank { scan.acceptClassName }
+                "$shortClass • clickable=${scan.acceptClickable} • ${scan.acceptBounds.toShortString()}"
+            } else {
+                ""
+            }
+
             if (card == null || card.confidence == ReadConfidence.UNREADABLE) {
-                _diagnostics.update {
+                postDiagnostics {
                     it.copy(
+                        detectedPackage = pkg,
+                        recognizedPlatform = platform.displayName,
                         scanStarted = true,
                         fareFound = false,
                         parsedFareRupees = null,
@@ -443,71 +420,97 @@ class RideAccessibilityService : AccessibilityService() {
                         lastReason = evaluation.reason
                     )
                 }
-                Log.d(TAG, "Decision skipped | reason=fare_unreadable | package=$pkg")
                 return
             }
 
-            // Record fingerprint before any click/delay so concurrent events cannot double-click.
+            // Mark fingerprint immediately before tap attempt so duplicate events cannot re-trigger.
             activeOfferFingerprint = fingerprint
-            maybeDump(pkg, scan.lines, card.confidence.name)
 
-            _diagnostics.update {
+            // 4. Execute immediate Accept click if eligible and permitted (NO network/DB/TTS before tap!)
+            var tAcceptAttemptedMs: Long? = null
+            var tAcceptConfirmedMs: Long? = null
+            var accepted = false
+            var finalActionResult = evaluation.actionResult
+            var finalReason = evaluation.reason
+
+            if (evaluation.shouldTap && acceptNode != null) {
+                if (!isEngineRunning || BuildConfig.DEBUG || !isAutoAcceptAllowed() || !isStillForeground(pkg)) {
+                    finalActionResult = OfferActionResult.NO_ACTION
+                    finalReason = "Offer invalidated before tap (foreground changed or stopped)."
+                } else {
+                    tapOwnsNode = true
+                    tAcceptAttemptedMs = SystemClock.elapsedRealtime()
+                    val clicked = try {
+                        clickAcceptImmediate(acceptNode)
+                    } finally {
+                        recycleCompat(acceptNode)
+                    }
+                    if (clicked) {
+                        tAcceptConfirmedMs = SystemClock.elapsedRealtime()
+                        accepted = true
+                        finalActionResult = OfferActionResult.ACCEPTED
+                        finalReason = "Accepted ride offer (₹${card.fareRupees})."
+                    } else {
+                        finalActionResult = OfferActionResult.NO_ACTION
+                        finalReason = "Accept button click failed or offer expired — No action taken."
+                    }
+                }
+            }
+
+            // 5. Async post-action telemetry, diagnostics, TTS, and DB logging
+            val valMs = (tValidationCompletedMs - tEventReceivedMs).coerceAtLeast(0L)
+            val extractMs = (tFareExtractedMs - tValidationCompletedMs).coerceAtLeast(0L)
+            val decisionMs = (tDecisionCompletedMs - tFareExtractedMs).coerceAtLeast(0L)
+            val acceptIdMs = if (scan.acceptIdentifiedAtMs > 0L) {
+                (scan.acceptIdentifiedAtMs - tValidationCompletedMs).coerceAtLeast(0L)
+            } else null
+            val tapMs = if (tAcceptAttemptedMs != null) {
+                (tAcceptAttemptedMs - tDecisionCompletedMs).coerceAtLeast(0L)
+            } else null
+            val confirmMs = if (tAcceptAttemptedMs != null && tAcceptConfirmedMs != null) {
+                (tAcceptConfirmedMs - tAcceptAttemptedMs).coerceAtLeast(0L)
+            } else null
+            val totalMs = ((tAcceptConfirmedMs ?: tAcceptAttemptedMs ?: tDecisionCompletedMs) - tEventReceivedMs)
+                .coerceAtLeast(0L)
+
+            val latencyParts = buildList {
+                add("val=${valMs}ms")
+                add("fare=${extractMs}ms")
+                add("dec=${decisionMs}ms")
+                if (acceptIdMs != null) add("btn=${acceptIdMs}ms")
+                if (tapMs != null) add("tap=${tapMs}ms")
+                if (confirmMs != null) add("conf=${confirmMs}ms")
+            }.joinToString(" • ")
+
+            val isEligible = evaluation.eligibility == FareEligibility.ELIGIBLE
+            val capturedFare = card.fareRupees
+            val capturedDrop = card.dropLocationText.ifBlank { "—" }
+            val capturedRate = card.trueRatePerKm
+            val capturedConfidence = card.confidence
+            val capturedAcceptLabel = scan.acceptLabel
+            val capturedLines = scan.lines.toList()
+
+            postDiagnostics {
                 it.copy(
+                    detectedPackage = pkg,
+                    recognizedPlatform = platform.displayName,
                     scanStarted = true,
                     fareFound = true,
-                    parsedFareRupees = parsedFare,
+                    parsedFareRupees = capturedFare,
                     configuredMinFare = effectiveMinFare,
                     fareEligibility = evaluation.eligibility.label,
                     acceptButtonFound = acceptFound,
-                    acceptButtonLabel = scan.acceptLabel,
+                    acceptButtonLabel = capturedAcceptLabel,
                     acceptButtonDetails = acceptDetails,
                     autoAcceptEnabled = autoAcceptOn,
-                    actionResult = evaluation.actionResult.label,
-                    lastReason = evaluation.reason
+                    actionResult = finalActionResult.label,
+                    lastReason = finalReason,
+                    stageLatencySummary = latencyParts,
+                    totalLatencyMs = totalMs
                 )
             }
 
-            Log.i(
-                TAG,
-                "Detection | package=$pkg (${platform.displayName}) | rideScreenDetected=$rideScreenDetected | " +
-                    "acceptFound=$acceptFound | acceptLabel=\"${scan.acceptLabel}\" | acceptInfo=\"$acceptDetails\" | " +
-                    "fareFound=$fareFound | parsedFare=${parsedFare ?: "none"} | " +
-                    "minFare=$effectiveMinFare | eligibility=${evaluation.eligibility.label} | " +
-                    "autoAccept=$autoAcceptOn | action=${evaluation.actionResult.label}"
-            )
-
-            val isEligible = evaluation.eligibility == FareEligibility.ELIGIBLE
-
-            // Never automatically tap Accept in DEBUG builds, when Auto-Accept is OFF,
-            // when fare < MIN FARE, when fare is unreadable, or when Accept button is missing.
-            val tapNode = if (evaluation.shouldTap) scan.acceptNode else null
-
-            val tapJob = tapNode?.let { node ->
-                tapOwnsNode = true
-                scope.async {
-                    delay(Random.nextLong(MIN_HUMAN_REACTION_DELAY_MS, MAX_HUMAN_REACTION_DELAY_MS + 1))
-                    try { clickAccept(node) } finally { recycleCompat(node) }
-                }
-            }
-
-            val tapped: Boolean? = tapJob?.await()
-            val accepted = tapped == true
-            if (accepted) {
-                onAutoAccepted()
-                _diagnostics.update {
-                    it.copy(
-                        actionResult = OfferActionResult.ACCEPTED.label,
-                        lastReason = "Accepted ride offer (₹${card.fareRupees})."
-                    )
-                }
-            } else if (evaluation.shouldTap) {
-                _diagnostics.update {
-                    it.copy(
-                        actionResult = OfferActionResult.NO_ACTION.label,
-                        lastReason = "Accept button click failed — No action taken."
-                    )
-                }
-            }
+            if (!isEngineRunning) return
 
             val code = when {
                 accepted -> "AUTO_ACCEPTED"
@@ -519,39 +522,47 @@ class RideAccessibilityService : AccessibilityService() {
 
             val log = RideLogEntity(
                 platformId = platform.id,
-                fareRupees = card.fareRupees,
-                pickupKm = card.pickupKm ?: 0f,
-                dropKm = card.dropKm ?: 0f,
-                trueRatePerKm = card.trueRatePerKm,
-                dropZoneName = card.dropLocationText.ifBlank { "—" },
+                fareRupees = capturedFare,
+                pickupKm = 0f,
+                dropKm = 0f,
+                trueRatePerKm = capturedRate,
+                dropZoneName = capturedDrop,
                 accepted = accepted,
                 statusCode = code,
                 fuelSavedRupees = 0,
                 timestampMillis = System.currentTimeMillis()
             )
 
-            if (!isEngineRunning) {
-                Log.d(TAG, "Decision aborted | reason=engine_stopped_mid_scan | package=$pkg")
-                return
-            }
-
-            if (card.confidence != ReadConfidence.UNREADABLE) {
+            if (capturedConfidence != ReadConfidence.UNREADABLE) {
                 voiceAnnouncer?.announceRideDecision(
                     log = log.copy(accepted = accepted || isEligible),
                     enabled = rules.voiceEnabled
                 )
             }
 
-            try {
-                AppDatabase.getInstance(applicationContext).coPilotDao().insertRideLog(log)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+            postActionScope.launch {
+                if (accepted) onAutoAccepted()
+                maybeDump(pkg, capturedLines, capturedConfidence.name)
+                try {
+                    AppDatabase.getInstance(applicationContext).coPilotDao().insertRideLog(log)
+                } catch (_: Exception) {
+                }
             }
+
+            Log.i(
+                TAG,
+                "OfferProcessed | pkg=$pkg (${platform.displayName}) | fare=₹$capturedFare | min=₹$effectiveMinFare | " +
+                    "eligibility=${evaluation.eligibility.label} | action=${finalActionResult.label} | " +
+                    "totalLatency=${totalMs}ms | stages=[$latencyParts]"
+            )
         } finally {
             if (!tapOwnsNode) recycleCompat(acceptNode)
             recycleCompat(root)
         }
+    }
+
+    private fun postDiagnostics(transform: (DiagnosticSnapshot) -> DiagnosticSnapshot) {
+        _diagnostics.update(transform)
     }
 
     private fun onAutoAccepted() {
@@ -563,49 +574,35 @@ class RideAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------- screen reading
 
-    private fun findInspectableRootFor(pkg: String): AccessibilityNodeInfo? {
-        val candidates = ArrayList<AccessibilityNodeInfo>(4)
-        rootInActiveWindow?.let { active ->
-            if (active.packageName?.toString() == pkg) {
-                candidates += active
-            } else {
-                recycleCompat(active)
+    /**
+     * Picks the topmost visible window belonging strictly to [pkg] in one pass without
+     * running redundant accessibility IPC searches beforehand.
+     */
+    private fun findTopWindowRootFor(pkg: String): AccessibilityNodeInfo? {
+        val matchingWindows = windows
+            .filter { w ->
+                val r = w.root ?: return@filter false
+                val matches = r.packageName?.toString()?.trim() == pkg
+                if (!matches) recycleCompat(r)
+                matches
             }
-        }
-        for (w in windows) {
-            val r = w.root ?: continue
-            if (r.packageName?.toString() == pkg) {
-                candidates += r
-            } else {
-                recycleCompat(r)
-            }
-        }
-        if (candidates.isEmpty()) return null
+            .sortedByDescending { it.layer }
 
-        for (i in candidates.indices) {
-            val candidate = candidates[i]
-            if (hasAcceptCandidate(candidate)) {
-                for (j in candidates.indices) {
-                    if (j != i) recycleCompat(candidates[j])
-                }
-                return candidate
+        if (matchingWindows.isNotEmpty()) {
+            val top = matchingWindows.first().root
+            for (i in 1 until matchingWindows.size) {
+                recycleCompat(matchingWindows[i].root)
             }
+            if (top != null) return top
         }
 
-        for (j in 1 until candidates.size) {
-            recycleCompat(candidates[j])
+        val active = rootInActiveWindow ?: return null
+        return if (active.packageName?.toString()?.trim() == pkg) {
+            active
+        } else {
+            recycleCompat(active)
+            null
         }
-        return candidates[0]
-    }
-
-    private fun hasAcceptCandidate(root: AccessibilityNodeInfo): Boolean {
-        for (word in RideCardParser.ACCEPT_WORDS) {
-            val found = root.findAccessibilityNodeInfosByText(word)
-            val any = !found.isNullOrEmpty()
-            found?.forEach { recycleCompat(it) }
-            if (any) return true
-        }
-        return false
     }
 
     private fun collectScreen(root: AccessibilityNodeInfo, pkg: String): ScreenScan {
@@ -615,6 +612,7 @@ class RideAccessibilityService : AccessibilityService() {
         var acceptClass = ""
         var acceptClickable = false
         var acceptBounds: Rect? = null
+        var acceptIdentifiedAtMs = 0L
         var swipe = false
         var budget = MAX_NODES
         var visited = 0
@@ -656,20 +654,7 @@ class RideAccessibilityService : AccessibilityService() {
                             acceptClass = cls
                             acceptClickable = clickableNode.isClickable
                             acceptBounds = bounds
-                            Log.i(
-                                TAG,
-                                "AcceptButtonDetected | package=$pkg | text=\"$matchedAcceptText\" | " +
-                                    "class=$cls | clickable=${clickableNode.isClickable} | " +
-                                    "enabled=${clickableNode.isEnabled} | bounds=${bounds.toShortString()}"
-                            )
-                        } else {
-                            val nodeBounds = Rect().also { node.getBoundsInScreen(it) }
-                            Log.d(
-                                TAG,
-                                "IgnoredAcceptText | package=$pkg | text=\"$matchedAcceptText\" | " +
-                                    "class=${node.className} | clickable=${node.isClickable} | " +
-                                    "bounds=${nodeBounds.toShortString()} | reason=no_clickable_button_parent"
-                            )
+                            acceptIdentifiedAtMs = SystemClock.elapsedRealtime()
                         }
                     }
                 }
@@ -689,15 +674,12 @@ class RideAccessibilityService : AccessibilityService() {
             acceptClassName = acceptClass,
             acceptClickable = acceptClickable,
             acceptBounds = acceptBounds,
+            acceptIdentifiedAtMs = acceptIdentifiedAtMs,
             swipe = swipe,
             visitedNodes = visited
         )
     }
 
-    /**
-     * Walks up from [startNode] (text/description leaf) to find a visible, enabled, clickable button
-     * container with valid on-screen button bounds. Returns null if no clickable parent exists.
-     */
     private fun resolveClickableButtonNode(startNode: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         var current: AccessibilityNodeInfo? = startNode
         var hops = 0
@@ -735,7 +717,7 @@ class RideAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------------- clicking
 
-    private suspend fun clickAccept(node: AccessibilityNodeInfo): Boolean {
+    private suspend fun clickAcceptImmediate(node: AccessibilityNodeInfo): Boolean {
         if (!isEngineRunning || BuildConfig.DEBUG || !isAutoAcceptAllowed()) return false
         if (!node.refresh()) return false
 
@@ -846,6 +828,8 @@ class RideAccessibilityService : AccessibilityService() {
     private fun stopPendingScans() {
         trailingPkg = null
         pendingPkg = null
+        pendingEventElapsedMs = 0L
+        trailingEventElapsedMs = 0L
         activeOfferFingerprint = null
         mainHandler.removeCallbacks(trailingScan)
     }
@@ -880,6 +864,7 @@ class RideAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacksAndMessages(null)
         voiceAnnouncer?.shutdown()
         scope.cancel()
+        postActionScope.cancel()
         workerDispatcher.close()
         super.onDestroy()
     }
@@ -888,12 +873,10 @@ class RideAccessibilityService : AccessibilityService() {
         private const val TAG = "RideAccessibilitySvc"
         private const val KEY_AUTO_DATE = "today_auto_accept_date"
 
-        const val MIN_HUMAN_REACTION_DELAY_MS = 180L
-        const val MAX_HUMAN_REACTION_DELAY_MS = 240L
         const val MIN_TOUCH_STROKE_MS = 45L
         const val MAX_TOUCH_STROKE_MS = 95L
 
-        private const val MIN_SCAN_GAP_MS = 80L
+        private const val MIN_SCAN_GAP_MS = 25L
         private const val MAX_NODES = 1200
         private const val MAX_DEPTH = 40
         private const val MAX_BUTTON_PARENT_HOPS = 5
@@ -916,7 +899,7 @@ class RideAccessibilityService : AccessibilityService() {
         @Volatile private var liveMinFareOverride: Int? = null
         @Volatile private var liveAutoAcceptOverride: Boolean? = null
 
-        val SUPPORTED_GIG_PACKAGES: Set<String> = GigPlatform.entries.map { it.packageName }.toSet()
+        val SUPPORTED_GIG_PACKAGES: Set<String> = RideOfferValidators.SUPPORTED_RIDE_PACKAGES
 
         @Volatile var activePackageNames: Set<String> = SUPPORTED_GIG_PACKAGES
             private set
@@ -960,7 +943,7 @@ class RideAccessibilityService : AccessibilityService() {
             activeTripPackage: String? = null
         ) {
             isEngineRunning = engineRunning
-            activePackageNames = selectedPackages + SUPPORTED_GIG_PACKAGES
+            activePackageNames = SUPPORTED_GIG_PACKAGES
             autoPauseOtherApps = autoPauseOthers
             pausedByAcceptedPackage = if (engineRunning) activeTripPackage else null
             if (!engineRunning) {
@@ -985,17 +968,7 @@ class RideAccessibilityService : AccessibilityService() {
             val autoAccept = prefs.getBoolean(CoPilotRepository.KEY_AUTO_ACCEPT_ENABLED, false)
             liveMinFareOverride = minFare
             liveAutoAcceptOverride = autoAccept
-            val saved: Set<String>? = try {
-                prefs.getStringSet(CoPilotRepository.KEY_SELECTED_PACKAGE_NAMES, null)?.toSet()
-            } catch (_: ClassCastException) {
-                prefs.getString(CoPilotRepository.KEY_SELECTED_PACKAGE_NAMES, null)
-                    ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
-            }
-            activePackageNames = if (saved.isNullOrEmpty()) {
-                SUPPORTED_GIG_PACKAGES
-            } else {
-                saved + SUPPORTED_GIG_PACKAGES
-            }
+            activePackageNames = SUPPORTED_GIG_PACKAGES
             _engineActive.value = isEngineRunning && isServiceActive
             _diagnostics.update {
                 it.copy(
