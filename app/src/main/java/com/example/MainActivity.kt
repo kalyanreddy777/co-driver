@@ -371,7 +371,7 @@ private fun MinimalTopBar(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .height(30.dp)
-                    .aspectRatio(832f / 504f)
+                    .aspectRatio(832f / 504f, matchHeightConstraintsFirst = true)
             )
             Surface(
                 shape = RoundedCornerShape(50),

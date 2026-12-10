@@ -163,7 +163,7 @@ fun HomeScreen(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .height(34.dp)
-                            .aspectRatio(832f / 504f)
+                            .aspectRatio(832f / 504f, matchHeightConstraintsFirst = true)
                     )
 
                     Surface(
