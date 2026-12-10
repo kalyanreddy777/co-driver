@@ -110,4 +110,33 @@ class HomeScreenUiPolishTest {
         composeTestRule.mainClock.advanceTimeBy(100)
         assertEquals(1, toggleClicks)
     }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun `setup and edit buttons stay horizontal even on 360dp narrow screen`() {
+        composeTestRule.mainClock.autoAdvance = false
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                HomeScreen(
+                    state = CoPilotUiState(
+                        engineRunning = false,
+                        accessibilityGranted = true,
+                        minPayoutRupees = 100
+                    ),
+                    onToggleEngine = {},
+                    onMinPayoutChanged = {},
+                    setupPending = true
+                )
+            }
+        }
+        composeTestRule.mainClock.advanceTimeBy(250)
+
+        val setupBounds = composeTestRule.onNodeWithTag("setup_button").fetchSemanticsNode().boundsInRoot
+        assertTrue("Setup button width (${setupBounds.width}) must exceed height (${setupBounds.height})", setupBounds.width > setupBounds.height)
+
+        composeTestRule.onNodeWithTag("min_fare_edit_button").performScrollTo()
+        val editBounds = composeTestRule.onNodeWithTag("min_fare_edit_button").fetchSemanticsNode().boundsInRoot
+        assertTrue("Edit button width (${editBounds.width}) must exceed height (${editBounds.height})", editBounds.width > editBounds.height)
+    }
 }

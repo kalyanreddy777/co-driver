@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -358,6 +359,9 @@ private fun MinimalTopBar(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -365,7 +369,9 @@ private fun MinimalTopBar(
                 painter = painterResource(id = R.drawable.img_sideride_logo),
                 contentDescription = "SIdeRIde",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.height(30.dp)
+                modifier = Modifier
+                    .height(30.dp)
+                    .aspectRatio(832f / 504f)
             )
             Surface(
                 shape = RoundedCornerShape(50),
@@ -396,7 +402,7 @@ private fun MinimalTopBar(
 
         Surface(
             modifier = Modifier
-                .defaultMinSize(minHeight = 40.dp)
+                .defaultMinSize(minWidth = 76.dp, minHeight = 40.dp)
                 .clip(RoundedCornerShape(50))
                 .clickable(onClick = onOpenSetup)
                 .testTag("setup_button"),

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -150,6 +151,9 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -157,7 +161,9 @@ fun HomeScreen(
                         painter = painterResource(id = R.drawable.img_sideride_logo),
                         contentDescription = "SIdeRIde",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier
+                            .height(34.dp)
+                            .aspectRatio(832f / 504f)
                     )
 
                     Surface(
@@ -192,7 +198,7 @@ fun HomeScreen(
 
                 Surface(
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 40.dp)
+                        .defaultMinSize(minWidth = 76.dp, minHeight = 40.dp)
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = onOpenSetup)
                         .testTag("setup_button"),
@@ -297,7 +303,12 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
                                 text = "Minimum fare",
                                 style = MaterialTheme.typography.titleMedium,
@@ -313,7 +324,7 @@ fun HomeScreen(
 
                         Surface(
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 40.dp)
+                                .defaultMinSize(minWidth = 76.dp, minHeight = 40.dp)
                                 .clip(RoundedCornerShape(50))
                                 .clickable { showMinFareEditDialog = true }
                                 .testTag("min_fare_edit_button"),
