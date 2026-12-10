@@ -1,23 +1,28 @@
-name: Build Signed Release Candidate APK
+name: Build Signed Release APK
 
 on:
   push:
     tags:
+      - "release-v*"
       - "rc-v*"
   workflow_dispatch:
     inputs:
       version_code:
-        description: "Release candidate versionCode"
+        description: "Release versionCode"
         required: true
-        default: "24"
+        default: "25"
       version_name:
-        description: "Release candidate versionName"
+        description: "Release versionName"
         required: true
-        default: "1.0.24"
+        default: "1.0.25"
       release_tag:
-        description: "GitHub pre-release tag name"
+        description: "GitHub release tag name"
         required: true
-        default: "v1.0.24-rc1"
+        default: "v1.0.25"
+      prerelease:
+        description: "Publish as pre-release (false = public Latest release)"
+        required: true
+        default: "false"
 
 permissions:
   contents: write
@@ -62,15 +67,25 @@ jobs:
             V_CODE="${{ github.event.inputs.version_code }}"
             V_NAME="${{ github.event.inputs.version_name }}"
             R_TAG="${{ github.event.inputs.release_tag }}"
+            IS_PRE="${{ github.event.inputs.prerelease }}"
           else
             TAG_RAW="${{ github.ref_name }}"
-            V_NAME="${TAG_RAW#rc-v}"
-            V_CODE="${V_NAME##*.}"
-            R_TAG="v${V_NAME}-rc1"
+            if [[ "$TAG_RAW" == release-v* ]]; then
+              V_NAME="${TAG_RAW#release-v}"
+              V_CODE="${V_NAME##*.}"
+              R_TAG="v${V_NAME}"
+              IS_PRE="false"
+            else
+              V_NAME="${TAG_RAW#rc-v}"
+              V_CODE="${V_NAME##*.}"
+              R_TAG="v${V_NAME}-rc1"
+              IS_PRE="true"
+            fi
           fi
           echo "APP_VERSION_CODE=$V_CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$V_NAME" >> "$GITHUB_ENV"
-          echo "RC_RELEASE_TAG=$R_TAG" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$R_TAG" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=$IS_PRE" >> "$GITHUB_ENV"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -116,19 +131,40 @@ jobs:
           path: sideride-v${{ env.APP_VERSION_NAME }}-release.apk
           if-no-files-found: error
 
-      - name: Publish Separate Release Candidate Pre-release
+      - name: Publish Signed Release to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK_OUT="sideride-v${APP_VERSION_NAME}-release.apk"
-          if gh release view "$RC_RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RC_RELEASE_TAG" "$APK_OUT" --clobber
-          else
-            gh release create "$RC_RELEASE_TAG" "$APK_OUT" \
-              --title "SIdeRIde v${APP_VERSION_NAME} (Signed Release Candidate)" \
-              --notes "Testing Release Candidate (versionCode=${APP_VERSION_CODE}, signed with release keystore, BuildConfig.DEBUG=false, auto-accept default ON)." \
-              --prerelease \
+          if [ "$IS_PRERELEASE" != "true" ]; then
+            echo "Cleaning remaining debug and pre-release GitHub releases..."
+            gh release list --limit 200 --json tagName,isPrerelease | jq -c '.[]' | while read -r rel; do
+              OLD_TAG=$(printf '%s' "$rel" | jq -r '.tagName')
+              OLD_PRE=$(printf '%s' "$rel" | jq -r '.isPrerelease')
+              ASSETS=$(gh release view "$OLD_TAG" --json assets --jq '[.assets[].name] | join(",")' 2>/dev/null || echo "")
+              if [ "$OLD_TAG" = "$RELEASE_TAG" ] || [ "$OLD_PRE" = "true" ] || echo "$ASSETS" | grep -q "co-driver-debug.apk"; then
+                echo "Deleting release $OLD_TAG (prerelease=$OLD_PRE, assets=$ASSETS)"
+                gh release delete "$OLD_TAG" --cleanup-tag --yes || true
+              fi
+            done
+            git push origin ":refs/tags/${RELEASE_TAG}" >/dev/null 2>&1 || true
+            sleep 2
+            gh release create "$RELEASE_TAG" "$APK_OUT" \
+              --title "SIdeRIde v${APP_VERSION_NAME}" \
+              --notes "Signed release build (versionCode=${APP_VERSION_CODE}, BuildConfig.DEBUG=false, signed with release keystore, auto-accept enabled by default)." \
+              --latest \
               --target "${{ github.sha }}"
+            gh release view "$RELEASE_TAG" --json tagName,isPrerelease,isLatest,assets
+          else
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              gh release upload "$RELEASE_TAG" "$APK_OUT" --clobber
+            else
+              gh release create "$RELEASE_TAG" "$APK_OUT" \
+                --title "SIdeRIde v${APP_VERSION_NAME} (Signed Release Candidate)" \
+                --notes "Testing Release Candidate (versionCode=${APP_VERSION_CODE}, signed with release keystore, BuildConfig.DEBUG=false, auto-accept default ON)." \
+                --prerelease \
+                --target "${{ github.sha }}"
+            fi
           fi
 
       - name: Remove temporary decoded keystore
