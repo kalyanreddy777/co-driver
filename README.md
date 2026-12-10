@@ -6,13 +6,13 @@ An Android Jetpack Compose co-pilot app for Indian gig-economy ride and delivery
 
 ## Download Mobile App (`.apk`)
 
-This repository is configured with a **GitHub Actions** workflow ([`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)) that automatically compiles the Android application into a downloadable **`co-driver-debug.apk`** and publishes it to [**GitHub Releases**](https://github.com/kalyanreddy777/co-driver/releases) on every push to `main`/`master` (or when triggered manually).
+The latest signed public release APK is published directly to [**GitHub Releases**](https://github.com/kalyanreddy777/co-driver/releases/latest).
 
 ### Option 1: Direct Download from GitHub Releases (Recommended)
-- **Direct Latest APK Download:** [`co-driver-debug.apk`](https://github.com/kalyanreddy777/co-driver/releases/latest/download/co-driver-debug.apk)
+- **Latest Signed Release (`SIdeRIde v1.0.25`):** [`sideride-v1.0.25-release.apk`](https://github.com/kalyanreddy777/co-driver/releases/latest/download/sideride-v1.0.25-release.apk)
 - **All Releases:** [github.com/kalyanreddy777/co-driver/releases](https://github.com/kalyanreddy777/co-driver/releases)
 
-Download **`co-driver-debug.apk`** directly on your Android phone (Android 7.0 / API 24+) and install it (enable **Install unknown apps** if prompted).
+Download the signed release APK directly on your Android phone (Android 11+ / API 30+) and install it (enable **Install unknown apps** if prompted).
 
 ### Option 2: Download pre-built APK from GitHub Actions
 1. Open the [**Actions** tab](https://github.com/kalyanreddy777/co-driver/actions/workflows/build-apk.yml) in this repository.
