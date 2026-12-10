@@ -4,13 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,12 +36,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,14 +60,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -77,18 +76,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.CoPilotRepository
 import com.example.service.DiagnosticSnapshot
 import com.example.ui.CoPilotUiState
 import com.example.ui.components.AnimatedCounterText
-import com.example.ui.components.DarkRouteHeroCard
+import com.example.ui.components.DarkCircularScannerCard
 import com.example.ui.components.LivePulseDot
 import com.example.ui.components.MetricPillCard
 import com.example.ui.components.pressScaleModifier
 import com.example.ui.theme.CardWhite
-import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkCard
-import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.InterFamily
 import com.example.ui.theme.LimePressed
 import com.example.ui.theme.LimePrimary
 import com.example.ui.theme.MainBg
@@ -96,7 +95,6 @@ import com.example.ui.theme.SoftPillBg
 import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -118,21 +116,16 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
-    val coroutineScope = rememberCoroutineScope()
     var showMinFareEditDialog by rememberSaveable { mutableStateOf(false) }
-    var diagnosticsExpanded by rememberSaveable { mutableStateOf(true) }
+    var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
 
-    val greetingPrefix = remember {
+    val greetingText = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-            in 4..11 -> "Good\nmorning,"
-            in 12..16 -> "Good\nafternoon,"
-            else -> "Good\nevening,"
+            in 4..11 -> "Good morning"
+            in 12..16 -> "Good afternoon"
+            else -> "Good evening"
         }
     }
-
-    val activePlatformText = state.diagnostic.recognizedPlatform
-        .takeIf { it.isNotBlank() && it != "None" }
-        ?: "Rapido • Uber • Ola"
 
     BoxWithConstraints(
         modifier = Modifier
@@ -140,142 +133,112 @@ fun HomeScreen(
             .background(MainBg)
             .testTag("home_screen")
     ) {
-        val horizontalPad = if (maxWidth > 480.dp) 32.dp else 20.dp
+        val horizontalPad = if (maxWidth >= 600.dp) 24.dp else 20.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
                 .statusBarsPadding()
-                .padding(horizontal = horizontalPad, vertical = 14.dp),
+                .padding(horizontal = horizontalPad, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Minimal Personalized Greeting Header + Lime Avatar / Setup trigger
+            // 1. Header with SIdeRIde logo, live running status, and single-line Setup button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_sideride_logo),
+                        contentDescription = "SIdeRIde",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.height(34.dp)
+                    )
+
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = CardWhite,
-                        border = BorderStroke(1.dp, SubtleBorder)
+                        color = if (state.engineRunning) LimePrimary else CardWhite,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (state.engineRunning) LimePressed.copy(alpha = 0.4f) else SubtleBorder
+                        )
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            LivePulseDot(active = state.engineRunning)
+                            LivePulseDot(
+                                active = state.engineRunning,
+                                activeColor = TextPrimary,
+                                inactiveColor = TextSecondary
+                            )
                             Text(
-                                text = "SIdeRIde",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = TextPrimary
+                                text = if (state.engineRunning) "Running" else "Stopped",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (state.engineRunning) TextPrimary else TextSecondary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
-
-                    Text(
-                        text = "$greetingPrefix\nDriver",
-                        fontSize = 34.sp,
-                        lineHeight = 36.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-
-                    Text(
-                        text = "Today's auto-pilot",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
                 }
 
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenSetup)
+                        .testTag("setup_button"),
+                    shape = RoundedCornerShape(50),
+                    color = if (setupPending) DarkCard else CardWhite,
+                    border = BorderStroke(1.dp, if (setupPending) DarkCard else SubtleBorder)
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(LimePrimary)
-                            .border(1.5.dp, DarkCard.copy(alpha = 0.14f), CircleShape)
-                            .clickable(onClick = onOpenSetup)
-                            .testTag("setup_button"),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Person,
-                            contentDescription = "SIdeRIde Setup",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(28.dp)
+                        Text(
+                            text = "Setup",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (setupPending) LimePrimary else TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                    }
-
-                    if (setupPending) {
-                        Surface(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(onClick = onOpenSetup),
-                            shape = RoundedCornerShape(50),
-                            color = DarkCard
-                        ) {
-                            Text(
-                                text = "Setup",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontSize = 11.sp,
-                                color = LimePrimary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
                     }
                 }
             }
 
-            // 2. Large Dark Rounded Map Card (Visual Vector Route + Live Status + Floating Dark Cards)
-            DarkRouteHeroCard(
-                engineRunning = state.engineRunning,
-                accessibilityGranted = state.accessibilityGranted,
-                activePlatformLabel = activePlatformText,
-                todayAcceptedCount = state.todayAcceptedCount,
-                todayProfitRupees = state.todayProfitRupees,
-                minFareRupees = state.minPayoutRupees,
-                actionButtonText = if (setupPending) "Setup" else "Live Log",
-                onActionClick = {
-                    if (setupPending) {
-                        onOpenSetup()
-                    } else {
-                        diagnosticsExpanded = true
-                        coroutineScope.launch {
-                            scrollState.animateScrollTo(scrollState.maxValue)
-                        }
-                    }
-                }
-            )
+            // 2. Greeting section
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = greetingText,
+                    style = MaterialTheme.typography.displayLarge,
+                    color = TextPrimary
+                )
+                Text(
+                    text = when {
+                        !state.accessibilityGranted -> "Enable Accessibility service to start scanning"
+                        state.engineRunning -> "Auto-pilot active for offers ₹${state.minPayoutRupees}+"
+                        else -> "Tap Start when you are ready for ride alerts"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
 
-            // 3. Main Electric-Lime Action Card (RUNNING / STOPPED + Circular Arrow Button)
-            EngineActionPillCard(
-                isRunning = state.engineRunning,
-                accessibilityGranted = state.accessibilityGranted,
-                minFareRupees = state.minPayoutRupees,
-                onClick = {
-                    if (!state.accessibilityGranted) {
-                        openAccessibilitySettings(context)
-                    } else {
-                        onToggleEngine()
-                    }
-                }
-            )
-
-            // 4. Two-Column Stat Pills matching the reference ("Accepted rides" + "Today's earnings")
+            // 3. Today's Statistics
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -283,7 +246,7 @@ fun HomeScreen(
                 MetricPillCard(
                     valueText = "${state.todayAcceptedCount}",
                     label = "Accepted rides",
-                    subtitle = if (state.engineRunning) "Engine RUNNING" else "Engine STOPPED",
+                    subtitle = "Confirmed today",
                     isDark = false,
                     modifier = Modifier.weight(1f)
                 )
@@ -296,20 +259,37 @@ fun HomeScreen(
                 )
             }
 
-            // 5. Minimum Fare Card (MINIMUM FARE ₹100 + Edit + Slider + Presets + Auto-Accept Switch)
+            // 4. Black Circular Scanner Card
+            DarkCircularScannerCard(
+                engineRunning = state.engineRunning,
+                accessibilityGranted = state.accessibilityGranted
+            )
+
+            // 5. Simple Lime START / STOP Button
+            SimpleEngineActionButton(
+                isRunning = state.engineRunning,
+                onClick = {
+                    if (!state.accessibilityGranted) {
+                        openAccessibilitySettings(context)
+                    } else {
+                        onToggleEngine()
+                    }
+                }
+            )
+
+            // 6. Minimum Fare Card
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("min_fare_selector_card"),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                border = BorderStroke(1.dp, SubtleBorder),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                border = BorderStroke(1.dp, SubtleBorder)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
+                        .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
@@ -317,105 +297,81 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "MINIMUM FARE",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontSize = 11.sp,
+                                text = "Minimum fare",
+                                style = MaterialTheme.typography.titleMedium,
                                 color = TextSecondary
                             )
                             AnimatedCounterText(
                                 valueText = "₹${state.minPayoutRupees}",
                                 color = TextPrimary,
-                                fontSize = 32.sp,
+                                fontSize = 30.sp,
                                 modifier = Modifier.testTag("min_fare_value")
                             )
                         }
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(RoundedCornerShape(50))
+                                .clickable { showMinFareEditDialog = true }
+                                .testTag("min_fare_edit_button"),
+                            shape = RoundedCornerShape(50),
+                            color = SoftPillBg,
+                            border = BorderStroke(1.dp, SubtleBorder)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(SoftPillBg)
-                                    .border(1.dp, SubtleBorder, CircleShape)
-                                    .clickable {
-                                        onMinPayoutChanged(
-                                            (state.minPayoutRupees - 5)
-                                                .coerceAtLeast(CoPilotRepository.MIN_PAYOUT_FLOOR)
-                                        )
-                                    }
-                                    .testTag("min_fare_minus"),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Remove,
-                                    contentDescription = "Decrease minimum fare",
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = "Edit minimum fare",
                                     tint = TextPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(DarkCard)
-                                    .clickable {
-                                        onMinPayoutChanged(
-                                            (state.minPayoutRupees + 5)
-                                                .coerceAtMost(CoPilotRepository.MAX_PAYOUT_CEIL)
-                                        )
-                                    }
-                                    .testTag("min_fare_plus"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = "Increase minimum fare",
-                                    tint = LimePrimary,
-                                    modifier = Modifier.size(18.dp)
+                                Text(
+                                    text = "Edit",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontSize = 13.sp,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
-                            }
-
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { showMinFareEditDialog = true }
-                                    .testTag("min_fare_edit_button"),
-                                shape = RoundedCornerShape(50),
-                                color = SoftPillBg,
-                                border = BorderStroke(1.dp, SubtleBorder)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Edit,
-                                        contentDescription = "Edit minimum fare",
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Edit",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontSize = 12.sp,
-                                        color = TextPrimary
-                                    )
-                                }
                             }
                         }
                     }
 
-                    Column(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(SoftPillBg)
+                                .border(1.dp, SubtleBorder, CircleShape)
+                                .clickable {
+                                    onMinPayoutChanged(
+                                        (state.minPayoutRupees - 5)
+                                            .coerceAtLeast(CoPilotRepository.MIN_PAYOUT_FLOOR)
+                                    )
+                                }
+                                .testTag("min_fare_minus"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Remove,
+                                contentDescription = "Decrease minimum fare",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
                         Slider(
                             value = state.minPayoutRupees.toFloat(),
                             onValueChange = { rawValue ->
@@ -424,7 +380,7 @@ fun HomeScreen(
                             valueRange = CoPilotRepository.MIN_PAYOUT_FLOOR.toFloat()..
                                 CoPilotRepository.MAX_PAYOUT_CEIL.toFloat(),
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .weight(1f)
                                 .testTag("min_fare_slider"),
                             colors = SliderDefaults.colors(
                                 thumbColor = DarkCard,
@@ -432,28 +388,26 @@ fun HomeScreen(
                                 inactiveTrackColor = SoftPillBg
                             )
                         )
-                        Row(
+
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(DarkCard)
+                                .clickable {
+                                    onMinPayoutChanged(
+                                        (state.minPayoutRupees + 5)
+                                            .coerceAtMost(CoPilotRepository.MAX_PAYOUT_CEIL)
+                                    )
+                                }
+                                .testTag("min_fare_plus"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "₹${CoPilotRepository.MIN_PAYOUT_FLOOR}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
-                            )
-                            Text(
-                                text = "Accept offers ≥ ₹${state.minPayoutRupees}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "₹${CoPilotRepository.MAX_PAYOUT_CEIL}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Increase minimum fare",
+                                tint = LimePrimary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -482,10 +436,12 @@ fun HomeScreen(
                             ) {
                                 Text(
                                     text = "₹$presetAmount",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp,
-                                    color = if (isSelected) LimePrimary else TextPrimary
+                                    color = if (isSelected) LimePrimary else TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -506,23 +462,20 @@ fun HomeScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = "Automatic Ride Acceptance",
+                                text = "Automatic ride acceptance",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
                                 color = TextPrimary
                             )
                             Text(
                                 text = when {
-                                    BuildConfig.DEBUG -> "DEBUG build: diagnostic preview only (never taps)"
-                                    state.autoAcceptEnabled -> "Tap Accept when fare ≥ ₹${state.minPayoutRupees}"
-                                    else -> "Off — alert & diagnostics only"
+                                    BuildConfig.DEBUG -> "Debug preview only — never taps automatically"
+                                    state.autoAcceptEnabled -> "Tap Accept on offers ₹${state.minPayoutRupees} or more"
+                                    else -> "Off — voice and alert inspection only"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontSize = 12.sp,
                                 color = TextSecondary
                             )
                         }
@@ -541,7 +494,7 @@ fun HomeScreen(
                 }
             }
 
-            // 6. Live Diagnostics Section (all diagnostic metrics preserved cleanly)
+            // 7. Compact Live Diagnostics Section (collapsed cleanly by default, preserves full telemetry)
             DiagnosticStatusCard(
                 diagnostic = state.diagnostic,
                 configuredMinFare = state.minPayoutRupees,
@@ -551,7 +504,7 @@ fun HomeScreen(
                 onClearLogs = onClearDiagnostics
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 
@@ -573,90 +526,37 @@ fun HomeScreen(
 }
 
 @Composable
-private fun EngineActionPillCard(
+private fun SimpleEngineActionButton(
     isRunning: Boolean,
-    accessibilityGranted: Boolean,
-    minFareRupees: Int,
     onClick: () -> Unit
 ) {
-    val cardBg by animateColorAsState(
-        targetValue = if (isRunning) LimePrimary else LimePrimary.copy(alpha = 0.88f),
-        animationSpec = tween(220),
-        label = "lime_card_bg"
-    )
     val (pressMod, _) = pressScaleModifier(onClick = onClick)
 
     Surface(
         modifier = pressMod
             .fillMaxWidth()
-            .clip(RoundedCornerShape(34.dp))
+            .height(56.dp)
+            .clip(RoundedCornerShape(28.dp))
             .testTag("engine_start_stop_button"),
-        shape = RoundedCornerShape(34.dp),
-        color = cardBg,
-        border = BorderStroke(1.dp, LimePressed.copy(alpha = 0.35f)),
-        shadowElevation = 2.dp
+        shape = RoundedCornerShape(28.dp),
+        color = LimePrimary,
+        border = BorderStroke(1.dp, LimePressed.copy(alpha = 0.45f)),
+        shadowElevation = 1.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 22.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (isRunning) "SIdeRIde RUNNING" else "Start SIdeRIde",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = TextPrimary
-                    )
-                    if (isRunning) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(DarkCard)
-                        )
-                    }
-                }
-                Text(
-                    text = when {
-                        !accessibilityGranted -> "Accessibility off • Tap to enable"
-                        isRunning -> "Active • Auto-accept ≥ ₹$minFareRupees"
-                        else -> "STOPPED • Tap arrow to start engine"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 13.sp,
-                    color = TextPrimary.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(CircleShape)
-                    .background(DarkCard),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isRunning) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = if (isRunning) "Stop SIdeRIde engine" else "Start SIdeRIde engine",
-                    tint = LimePrimary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
+            Text(
+                text = if (isRunning) "STOP" else "START",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                letterSpacing = 0.6.sp,
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -676,9 +576,8 @@ private fun MinFareEditDialog(
         shape = RoundedCornerShape(24.dp),
         title = {
             Text(
-                text = "Set Minimum Fare (₹)",
+                text = "Set minimum fare (₹)",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
                 color = TextPrimary
             )
         },
@@ -687,7 +586,6 @@ private fun MinFareEditDialog(
                 Text(
                     text = "Range: ₹${CoPilotRepository.MIN_PAYOUT_FLOOR} – ₹${CoPilotRepository.MAX_PAYOUT_CEIL}",
                     style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.sp,
                     color = TextSecondary
                 )
                 OutlinedTextField(
@@ -698,7 +596,7 @@ private fun MinFareEditDialog(
                         }
                     },
                     singleLine = true,
-                    prefix = { Text("₹", fontWeight = FontWeight.Bold, color = TextPrimary) },
+                    prefix = { Text("₹", fontWeight = FontWeight.SemiBold, color = TextPrimary) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -714,12 +612,12 @@ private fun MinFareEditDialog(
                     contentColor = LimePrimary
                 )
             ) {
-                Text("Save", fontWeight = FontWeight.Bold)
+                Text("Save", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+                Text("Cancel", color = TextSecondary, maxLines = 1, softWrap = false)
             }
         }
     )
@@ -762,7 +660,7 @@ private fun DiagnosticStatusCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("diagnostic_status_card"),
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
         border = BorderStroke(1.dp, SubtleBorder)
     ) {
@@ -779,42 +677,70 @@ private fun DiagnosticStatusCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "LIVE DIAGNOSTICS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextSecondary
+                        text = "Live diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
                     )
                     Text(
-                        text = if (expanded) "Hide" else "Show",
+                        text = if (diagnostic.serviceConnected) {
+                            "Accessibility connected"
+                        } else {
+                            "Accessibility disconnected"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        fontSize = 11.sp,
-                        color = TextPrimary
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                OutlinedButton(
-                    onClick = onClearLogs,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("clear_diagnostic_logs_button"),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, SubtleBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = SoftPillBg,
-                        contentColor = TextPrimary
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "CLEAR LOGS",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
+                    if (expanded) {
+                        OutlinedButton(
+                            onClick = onClearLogs,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("clear_diagnostic_logs_button"),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, SubtleBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = SoftPillBg,
+                                contentColor = TextPrimary
+                            )
+                        ) {
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = SoftPillBg
+                    ) {
+                        Text(
+                            text = if (expanded) "Hide" else "Show",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
 
@@ -888,7 +814,7 @@ private fun DiagnosticStatusCard(
                     }
                     DiagnosticRow(
                         label = "Auto-Accept",
-                        value = if (autoAcceptEnabled) "ON" else "OFF"
+                        value = if (autoAcceptEnabled) "On" else "Off"
                     )
                     DiagnosticRow(
                         label = "Action Result",
@@ -931,9 +857,8 @@ private fun DiagnosticRow(
         )
         Text(
             text = value,
-            fontFamily = JetBrainsMonoFamily,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 12.sp,
             color = TextPrimary,
             textAlign = TextAlign.End,
             maxLines = 2,

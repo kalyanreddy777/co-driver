@@ -36,7 +36,7 @@ import com.example.ui.CoPilotUiState
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkCard
-import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.InterFamily
 import com.example.ui.theme.LimePrimary
 import com.example.ui.theme.MainBg
 import com.example.ui.theme.SubtleBorder
@@ -65,14 +65,13 @@ fun PlanReferScreen(
             .background(MainBg)
             .testTag("payment_screen_list"),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Pass & UPI",
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineLarge,
                     color = TextPrimary
                 )
                 Text(
@@ -89,27 +88,25 @@ fun PlanReferScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("subscription_status_card"),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = DarkCard),
                 border = BorderStroke(1.dp, DarkBorder),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(22.dp),
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "ACTIVE SUBSCRIPTION",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 11.sp,
+                        text = "Active subscription",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = TextOnDarkMuted
                     )
                     Text(
-                        text = if (hasActivePlan) state.userProfile.activePlanName else "No Active Pass",
+                        text = if (hasActivePlan) state.userProfile.activePlanName else "No active pass",
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
                         color = if (hasActivePlan) LimePrimary else CardWhite
                     )
                     Text(
@@ -171,7 +168,7 @@ private fun UpiPassCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isPrimary) LimePrimary else CardWhite
         ),
@@ -188,41 +185,44 @@ private fun UpiPassCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isPrimary) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = DarkCard
                         ) {
                             Text(
-                                text = "BEST VALUE",
+                                text = "Best value",
                                 style = MaterialTheme.typography.labelMedium,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = LimePrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                 }
                 Text(
                     text = price,
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 28.sp,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (isPrimary) TextPrimary.copy(alpha = 0.78f) else TextSecondary
+                color = if (isPrimary) TextPrimary.copy(alpha = 0.8f) else TextSecondary
             )
 
             Button(
@@ -231,7 +231,7 @@ private fun UpiPassCard(
                     .fillMaxWidth()
                     .height(52.dp)
                     .testTag(testTag),
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(26.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = DarkCard,
                     contentColor = if (isPrimary) LimePrimary else CardWhite
@@ -239,8 +239,10 @@ private fun UpiPassCard(
             ) {
                 Text(
                     text = buttonText,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -46,7 +47,6 @@ import com.example.service.SetupState
 import com.example.service.UnusedAppStatus
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DarkCard
-import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LimePrimary
 import com.example.ui.theme.MainBg
 import com.example.ui.theme.SoftPillBg
@@ -69,7 +69,7 @@ fun SetupChecklist(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("setup_checklist_card"),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
         border = BorderStroke(1.dp, SubtleBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
@@ -85,17 +85,15 @@ fun SetupChecklist(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "SIdeRIde Setup",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                     Text(
                         text = "One-time device permissions",
                         style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 12.sp,
                         color = TextSecondary
                     )
                 }
@@ -137,23 +135,24 @@ fun SetupChecklist(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = "Toggle greyed out? Open App info → ⋮ menu → Allow restricted settings, then return here.",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 12.sp,
                             color = TextSecondary
                         )
                         OutlinedButton(
                             onClick = onAppInfo,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp),
+                            shape = RoundedCornerShape(22.dp),
                             border = BorderStroke(1.dp, SubtleBorder),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
                         ) {
-                            Text("Open App info", fontWeight = FontWeight.SemiBold)
+                            Text("Open App info", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -214,7 +213,7 @@ fun SetupChecklist(
                         .fillMaxWidth()
                         .height(50.dp)
                         .padding(top = 2.dp),
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(25.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = DarkCard,
                         contentColor = CardWhite
@@ -223,7 +222,8 @@ fun SetupChecklist(
                     Text(
                         text = "Done",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -241,16 +241,16 @@ private fun SetupStepRow(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MainBg,
         border = BorderStroke(1.dp, SubtleBorder)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -280,7 +280,7 @@ private fun SetupStepRow(
                 if (!unverifiableHint.isNullOrBlank()) {
                     Text(
                         text = unverifiableHint,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.labelMedium,
                         fontSize = 11.sp,
                         color = TextSecondary
                     )
@@ -294,19 +294,22 @@ private fun SetupStepRow(
                 ) {
                     Text(
                         text = "Enabled",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = TextPrimary,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
             } else {
                 Button(
                     onClick = onClick,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.height(34.dp),
-                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 72.dp, minHeight = 36.dp)
+                        .height(36.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = DarkCard,
                         contentColor = CardWhite
@@ -316,7 +319,8 @@ private fun SetupStepRow(
                         text = action,
                         style = MaterialTheme.typography.labelLarge,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

@@ -21,13 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.service.AppUpdateInfo
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DarkCard
-import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LimePrimary
 import com.example.ui.theme.SoftPillBg
 import com.example.ui.theme.SubtleBorder
@@ -68,7 +66,7 @@ fun UpdateAvailableDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .testTag("app_update_dialog"),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = CardWhite),
             border = BorderStroke(1.dp, SubtleBorder),
             elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
@@ -76,21 +74,18 @@ fun UpdateAvailableDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(22.dp),
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = "New Update Available!",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
                     color = TextPrimary
                 )
 
                 Text(
                     text = "Latest version: ${info.displayVersion}",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary
                 )
 
@@ -113,8 +108,7 @@ fun UpdateAvailableDialog(
                         )
                         Text(
                             text = "Downloading update... ${(progress * 100f).roundToInt()}%",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary
                         )
                     } else {
@@ -127,8 +121,7 @@ fun UpdateAvailableDialog(
                         )
                         Text(
                             text = "Downloading update...",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary
                         )
                     }
@@ -138,7 +131,6 @@ fun UpdateAvailableDialog(
                     Text(
                         text = "Allow \"Install unknown apps\" for SIdeRIde in Settings, then tap Install.",
                         style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 12.sp,
                         color = TextPrimary
                     )
                 }
@@ -147,7 +139,6 @@ fun UpdateAvailableDialog(
                     Text(
                         text = error,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -164,14 +155,15 @@ fun UpdateAvailableDialog(
                             .weight(1f)
                             .height(48.dp)
                             .testTag("update_later_button"),
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(24.dp),
                         border = BorderStroke(1.dp, SubtleBorder),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
                     ) {
                         Text(
                             text = "Later",
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -185,7 +177,7 @@ fun UpdateAvailableDialog(
                             .weight(1f)
                             .height(48.dp)
                             .testTag("update_now_button"),
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = DarkCard,
                             contentColor = LimePrimary,
@@ -200,7 +192,9 @@ fun UpdateAvailableDialog(
                                 else -> "Update Now"
                             },
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

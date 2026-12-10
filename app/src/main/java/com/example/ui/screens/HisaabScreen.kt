@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.GigPlatform
@@ -36,7 +37,7 @@ import com.example.ui.components.RideStatusMapper
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkCard
-import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.InterFamily
 import com.example.ui.theme.LimePrimary
 import com.example.ui.theme.MainBg
 import com.example.ui.theme.SubtleBorder
@@ -57,14 +58,13 @@ fun HisaabScreen(
             .background(MainBg)
             .testTag("rides_screen_list"),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Today's Rides",
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = "Today's rides",
+                    style = MaterialTheme.typography.headlineLarge,
                     color = TextPrimary
                 )
                 Text(
@@ -81,30 +81,29 @@ fun HisaabScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("today_profit_summary_card"),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = DarkCard),
                 border = BorderStroke(1.dp, DarkBorder),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 22.dp),
+                        .padding(20.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "TODAY'S EARNINGS",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontSize = 11.sp,
-                            color = TextOnDarkMuted
+                            text = "Today's earnings",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextOnDarkMuted,
+                            maxLines = 1
                         )
                         AnimatedCounterText(
                             valueText = "₹${state.todayProfitRupees}",
                             color = LimePrimary,
-                            fontSize = 32.sp,
-                            useMonospace = true,
+                            fontSize = 30.sp,
                             modifier = Modifier.testTag("today_profit_amount")
                         )
                     }
@@ -114,16 +113,15 @@ fun HisaabScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "ACCEPTED RIDES",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontSize = 11.sp,
-                            color = TextOnDarkMuted
+                            text = "Accepted rides",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextOnDarkMuted,
+                            maxLines = 1
                         )
                         AnimatedCounterText(
                             valueText = "${state.todayAcceptedCount}",
                             color = CardWhite,
-                            fontSize = 32.sp,
-                            useMonospace = true,
+                            fontSize = 30.sp,
                             modifier = Modifier.testTag("today_accepted_count")
                         )
                     }
@@ -138,21 +136,20 @@ fun HisaabScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("empty_rides_state"),
-                    shape = RoundedCornerShape(26.dp),
+                    shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = CardWhite),
                     border = BorderStroke(1.dp, SubtleBorder)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(32.dp),
+                            .padding(28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = "No rides recorded today",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
                             color = TextPrimary,
                             textAlign = TextAlign.Center
                         )
@@ -189,14 +186,14 @@ private fun RideLogRowCard(log: RideLogEntity) {
         modifier = Modifier
             .fillMaxWidth()
             .testTag("ride_log_card_${log.id}"),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = DarkCard),
         border = BorderStroke(1.dp, DarkBorder)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -210,21 +207,24 @@ private fun RideLogRowCard(log: RideLogEntity) {
                 ) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = CardWhite.copy(alpha = 0.10f)
+                        color = CardWhite.copy(alpha = 0.12f)
                     ) {
                         Text(
                             text = platformName,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = CardWhite,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                     Text(
                         text = timeString,
                         style = MaterialTheme.typography.labelMedium,
-                        color = TextOnDarkMuted
+                        color = TextOnDarkMuted,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -239,8 +239,10 @@ private fun RideLogRowCard(log: RideLogEntity) {
                         text = statusStyle.kind.label,
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = statusStyle.textColor
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusStyle.textColor,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -252,10 +254,12 @@ private fun RideLogRowCard(log: RideLogEntity) {
             ) {
                 Text(
                     text = "₹${log.fareRupees}",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 26.sp,
-                    color = if (log.accepted) LimePrimary else CardWhite
+                    color = if (log.accepted) LimePrimary else CardWhite,
+                    maxLines = 1,
+                    softWrap = false
                 )
 
                 Row(
@@ -266,16 +270,16 @@ private fun RideLogRowCard(log: RideLogEntity) {
                         Text(
                             text = String.format(Locale.US, "%.1f km", totalDistanceKm),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextOnDarkMuted
+                            color = TextOnDarkMuted,
+                            maxLines = 1
                         )
                     }
                     if (log.trueRatePerKm > 0f) {
                         Text(
                             text = String.format(Locale.US, "₹%.1f/km", log.trueRatePerKm),
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = if (log.accepted) LimePrimary else CardWhite
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (log.accepted) LimePrimary else CardWhite,
+                            maxLines = 1
                         )
                     }
                 }
@@ -285,9 +289,9 @@ private fun RideLogRowCard(log: RideLogEntity) {
                 Text(
                     text = log.dropZoneName,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.sp,
                     color = TextOnDarkMuted,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

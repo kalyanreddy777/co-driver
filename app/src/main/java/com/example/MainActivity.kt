@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,8 +25,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,12 +39,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -58,8 +61,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,7 +88,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PlanReferScreen
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.DarkCard
-import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LimePressed
 import com.example.ui.theme.LimePrimary
 import com.example.ui.theme.MainBg
 import com.example.ui.theme.MyApplicationTheme
@@ -236,7 +241,7 @@ fun RideProfitCoPilotApp(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .padding(horizontal = 20.dp, vertical = 24.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 SetupChecklist(
@@ -272,61 +277,65 @@ private fun CircularBottomNavBar(
             .testTag("bottom_navigation_bar"),
         color = MainBg
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BottomNavTab.entries.forEach { tab ->
-                val isSelected = currentTab == tab
-                val circleColor by animateColorAsState(
-                    targetValue = if (isSelected) LimePrimary else SoftPillBg,
-                    animationSpec = tween(200),
-                    label = "nav_circle_color"
-                )
-                val interactionSource = remember { MutableInteractionSource() }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = SubtleBorder)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomNavTab.entries.forEach { tab ->
+                    val isSelected = currentTab == tab
+                    val circleColor by animateColorAsState(
+                        targetValue = if (isSelected) LimePrimary else SoftPillBg,
+                        animationSpec = tween(200),
+                        label = "nav_circle_color"
+                    )
+                    val interactionSource = remember { MutableInteractionSource() }
 
-                Column(
-                    modifier = Modifier
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            onClick = { onSelectTab(tab) }
-                        )
-                        .testTag("nav_tab_${tab.routeId}"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(circleColor)
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) LimePrimary else SubtleBorder,
-                                shape = CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
+                            .defaultMinSize(minWidth = 64.dp)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = { onSelectTab(tab) }
+                            )
+                            .testTag("nav_tab_${tab.routeId}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label,
-                            tint = if (isSelected) TextPrimary else TextPrimary.copy(alpha = 0.72f),
-                            modifier = Modifier.size(24.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(circleColor)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) LimePressed.copy(alpha = 0.45f) else SubtleBorder,
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = if (isSelected) TextPrimary else TextPrimary.copy(alpha = 0.72f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isSelected) TextPrimary else TextSecondary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) TextPrimary else TextSecondary,
-                        maxLines = 1
-                    )
                 }
             }
         }
@@ -344,63 +353,70 @@ private fun MinimalTopBar(
             .fillMaxWidth()
             .background(MainBg)
             .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LivePulseDot(active = engineRunning)
-            Text(
-                text = "SIdeRIde",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = TextPrimary
+            Image(
+                painter = painterResource(id = R.drawable.img_sideride_logo),
+                contentDescription = "SIdeRIde",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.height(30.dp)
             )
             Surface(
                 shape = RoundedCornerShape(50),
-                color = if (engineRunning) LimePrimary else SoftPillBg
+                color = if (engineRunning) LimePrimary else CardWhite,
+                border = BorderStroke(1.dp, if (engineRunning) LimePressed.copy(alpha = 0.4f) else SubtleBorder)
             ) {
-                Text(
-                    text = if (engineRunning) "RUNNING" else "STOPPED",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    color = TextPrimary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LivePulseDot(
+                        active = engineRunning,
+                        activeColor = TextPrimary,
+                        inactiveColor = TextSecondary
+                    )
+                    Text(
+                        text = if (engineRunning) "Running" else "Stopped",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (engineRunning) TextPrimary else TextSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
-        Row(
+        Surface(
             modifier = Modifier
+                .defaultMinSize(minHeight = 40.dp)
                 .clip(RoundedCornerShape(50))
-                .background(if (setupPending) DarkCard else CardWhite)
-                .border(
-                    width = 1.dp,
-                    color = if (setupPending) DarkCard else SubtleBorder,
-                    shape = RoundedCornerShape(50)
-                )
                 .clickable(onClick = onOpenSetup)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
                 .testTag("setup_button"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            shape = RoundedCornerShape(50),
+            color = if (setupPending) DarkCard else CardWhite,
+            border = BorderStroke(1.dp, if (setupPending) DarkCard else SubtleBorder)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Build,
-                contentDescription = "Setup",
-                tint = if (setupPending) LimePrimary else TextPrimary,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = "Setup",
-                style = MaterialTheme.typography.labelLarge,
-                fontSize = 12.sp,
-                color = if (setupPending) CardWhite else TextPrimary
-            )
+            Box(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Setup",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = 13.sp,
+                    color = if (setupPending) LimePrimary else TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }

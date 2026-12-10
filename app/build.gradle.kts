@@ -18,12 +18,12 @@ android {
     targetSdk = 36
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     val ciRefName = System.getenv("GITHUB_REF_NAME")?.trim()
-    versionCode = ciRunNumber ?: 17
+    versionCode = ciRunNumber ?: 18
     versionName = when {
       !ciRefName.isNullOrBlank() && ciRefName.startsWith("v", ignoreCase = true) ->
         ciRefName.removePrefix("v").removePrefix("V")
       ciRunNumber != null -> "1.0.$ciRunNumber"
-      else -> "1.0.17"
+      else -> "1.0.18"
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
