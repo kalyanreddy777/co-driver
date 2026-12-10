@@ -1,14 +1,24 @@
 package com.example
 
 import android.app.Activity
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,22 +37,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.PowerSettingsNew
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,18 +77,20 @@ import com.example.service.UnusedAppStatus
 import com.example.ui.CoPilotViewModel
 import com.example.ui.SetupChecklist
 import com.example.ui.UpdateAvailableDialog
+import com.example.ui.components.LivePulseDot
 import com.example.ui.screens.HisaabScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PlanReferScreen
-import com.example.ui.theme.CockpitCardElevated
-import com.example.ui.theme.CockpitStroke
-import com.example.ui.theme.CockpitSurface
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DarkCard
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LimePrimary
+import com.example.ui.theme.MainBg
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SlateStopped
-import com.example.ui.theme.SunlightTextMuted
-import com.example.ui.theme.SunlightTextPrimary
+import com.example.ui.theme.SoftPillBg
+import com.example.ui.theme.SubtleBorder
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 
 enum class BottomNavTab(
     val routeId: String,
@@ -87,8 +98,8 @@ enum class BottomNavTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    HOME("home_engine", "Home", Icons.Filled.PowerSettingsNew, Icons.Outlined.PowerSettingsNew),
-    RIDES("rides_ledger", "Rides", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+    HOME("home_engine", "Home", Icons.Filled.Home, Icons.Outlined.Home),
+    RIDES("rides_ledger", "Rides", Icons.Filled.DirectionsCar, Icons.Outlined.DirectionsCar),
     PAYMENT("payment_pass", "Payment", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet)
 }
 
@@ -97,7 +108,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
         setupState = SetupHelper.read(this)
         setContent {
             MyApplicationTheme {
@@ -156,59 +170,22 @@ fun RideProfitCoPilotApp(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = ObsidianBg,
+        containerColor = MainBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            MinimalTopBar(
-                engineRunning = state.engineRunning,
-                setupPending = setupPending,
-                onOpenSetup = { showSetupDialog = true }
-            )
+            if (currentTab != BottomNavTab.HOME) {
+                MinimalTopBar(
+                    engineRunning = state.engineRunning,
+                    setupPending = setupPending,
+                    onOpenSetup = { showSetupDialog = true }
+                )
+            }
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = CockpitSurface,
-                tonalElevation = 0.dp,
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CockpitSurface)
-                    .border(width = 1.dp, color = CockpitStroke)
-                    .navigationBarsPadding()
-                    .testTag("bottom_navigation_bar")
-            ) {
-                BottomNavTab.entries.forEach { tab ->
-                    val isSelected = currentTab == tab
-                    NavigationBarItem(
-                        selected = isSelected,
-                        onClick = { currentTab = tab },
-                        modifier = Modifier.testTag("nav_tab_${tab.routeId}"),
-                        icon = {
-                            Icon(
-                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 1
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = ObsidianBg,
-                            selectedTextColor = SunlightTextPrimary,
-                            indicatorColor = SunlightTextPrimary,
-                            unselectedIconColor = SunlightTextMuted,
-                            unselectedTextColor = SunlightTextMuted
-                        )
-                    )
-                }
-            }
+            CircularBottomNavBar(
+                currentTab = currentTab,
+                onSelectTab = { currentTab = it }
+            )
         }
     ) { innerPadding ->
         Box(
@@ -216,26 +193,36 @@ fun RideProfitCoPilotApp(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (currentTab) {
-                BottomNavTab.HOME -> {
-                    HomeScreen(
-                        state = state,
-                        onToggleEngine = { viewModel.toggleEngineRunning() },
-                        onMinPayoutChanged = { viewModel.updateMinPayout(it) },
-                        onToggleAutoAccept = { viewModel.setAutoAcceptEnabled(it) },
-                        onClearDiagnostics = { viewModel.clearDiagnosticLogs() }
-                    )
-                }
+            AnimatedContent(
+                targetState = currentTab,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                },
+                label = "tab_transition"
+            ) { tab ->
+                when (tab) {
+                    BottomNavTab.HOME -> {
+                        HomeScreen(
+                            state = state,
+                            onToggleEngine = { viewModel.toggleEngineRunning() },
+                            onMinPayoutChanged = { viewModel.updateMinPayout(it) },
+                            onToggleAutoAccept = { viewModel.setAutoAcceptEnabled(it) },
+                            onClearDiagnostics = { viewModel.clearDiagnosticLogs() },
+                            setupPending = setupPending,
+                            onOpenSetup = { showSetupDialog = true }
+                        )
+                    }
 
-                BottomNavTab.RIDES -> {
-                    HisaabScreen(state = state)
-                }
+                    BottomNavTab.RIDES -> {
+                        HisaabScreen(state = state)
+                    }
 
-                BottomNavTab.PAYMENT -> {
-                    PlanReferScreen(
-                        state = state,
-                        onActivatePlan = { viewModel.activatePass(it) }
-                    )
+                    BottomNavTab.PAYMENT -> {
+                        PlanReferScreen(
+                            state = state,
+                            onActivatePlan = { viewModel.activatePass(it) }
+                        )
+                    }
                 }
             }
         }
@@ -275,6 +262,78 @@ fun RideProfitCoPilotApp(
 }
 
 @Composable
+private fun CircularBottomNavBar(
+    currentTab: BottomNavTab,
+    onSelectTab: (BottomNavTab) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("bottom_navigation_bar"),
+        color = MainBg
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 28.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BottomNavTab.entries.forEach { tab ->
+                val isSelected = currentTab == tab
+                val circleColor by animateColorAsState(
+                    targetValue = if (isSelected) LimePrimary else SoftPillBg,
+                    animationSpec = tween(200),
+                    label = "nav_circle_color"
+                )
+                val interactionSource = remember { MutableInteractionSource() }
+
+                Column(
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = { onSelectTab(tab) }
+                        )
+                        .testTag("nav_tab_${tab.routeId}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(circleColor)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) LimePrimary else SubtleBorder,
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.label,
+                            tint = if (isSelected) TextPrimary else TextPrimary.copy(alpha = 0.72f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) TextPrimary else TextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MinimalTopBar(
     engineRunning: Boolean,
     setupPending: Boolean,
@@ -283,70 +342,65 @@ private fun MinimalTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CockpitSurface)
+            .background(MainBg)
             .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(if (engineRunning) SunlightTextPrimary else SlateStopped)
-            )
+            LivePulseDot(active = engineRunning)
             Text(
-                text = "Co-Pilot",
+                text = "SIdeRIde",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = SunlightTextPrimary
+                fontWeight = FontWeight.ExtraBold,
+                color = TextPrimary
             )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (engineRunning) LimePrimary else SoftPillBg
+            ) {
+                Text(
+                    text = if (engineRunning) "RUNNING" else "STOPPED",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
         }
 
         Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (setupPending) DarkCard else CardWhite)
+                .border(
+                    width = 1.dp,
+                    color = if (setupPending) DarkCard else SubtleBorder,
+                    shape = RoundedCornerShape(50)
+                )
+                .clickable(onClick = onOpenSetup)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("setup_button"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = if (engineRunning) "ACTIVE" else "STANDBY",
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = if (engineRunning) SunlightTextPrimary else SunlightTextMuted
+            Icon(
+                imageVector = Icons.Filled.Build,
+                contentDescription = "Setup",
+                tint = if (setupPending) LimePrimary else TextPrimary,
+                modifier = Modifier.size(14.dp)
             )
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(CockpitCardElevated)
-                    .border(
-                        width = 1.dp,
-                        color = if (setupPending) SunlightTextPrimary else CockpitStroke,
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .clickable(onClick = onOpenSetup)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("setup_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Build,
-                    contentDescription = "Setup",
-                    tint = SunlightTextPrimary,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = "Setup",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontSize = 12.sp,
-                    color = SunlightTextPrimary
-                )
-            }
+            Text(
+                text = "Setup",
+                style = MaterialTheme.typography.labelLarge,
+                fontSize = 12.sp,
+                color = if (setupPending) CardWhite else TextPrimary
+            )
         }
     }
 }

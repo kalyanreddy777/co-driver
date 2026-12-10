@@ -33,7 +33,7 @@ private fun previewUiState(): CoPilotUiState {
     )
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF090A0C, widthDp = 412, heightDp = 915)
+@Preview(showBackground = true, backgroundColor = 0xFFF7F8F4, widthDp = 412, heightDp = 915)
 @Composable
 fun HomeScreenPreview() {
     MyApplicationTheme {
@@ -45,7 +45,7 @@ fun HomeScreenPreview() {
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF090A0C, widthDp = 412, heightDp = 915)
+@Preview(showBackground = true, backgroundColor = 0xFFF7F8F4, widthDp = 412, heightDp = 915)
 @Composable
 fun RidesScreenPreview() {
     MyApplicationTheme {
@@ -53,7 +53,7 @@ fun RidesScreenPreview() {
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF090A0C, widthDp = 412, heightDp = 915)
+@Preview(showBackground = true, backgroundColor = 0xFFF7F8F4, widthDp = 412, heightDp = 915)
 @Composable
 fun PaymentScreenPreview() {
     MyApplicationTheme {

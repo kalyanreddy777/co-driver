@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -31,14 +31,18 @@ import androidx.compose.ui.unit.sp
 import com.example.data.GigPlatform
 import com.example.data.RideLogEntity
 import com.example.ui.CoPilotUiState
-import com.example.ui.theme.CockpitCardBg
-import com.example.ui.theme.CockpitCardElevated
-import com.example.ui.theme.CockpitStroke
+import com.example.ui.components.AnimatedCounterText
+import com.example.ui.components.RideStatusMapper
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DarkBorder
+import com.example.ui.theme.DarkCard
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SunlightTextMuted
-import com.example.ui.theme.SunlightTextPrimary
-import com.example.ui.theme.SunlightTextSecondary
+import com.example.ui.theme.LimePrimary
+import com.example.ui.theme.MainBg
+import com.example.ui.theme.SubtleBorder
+import com.example.ui.theme.TextOnDarkMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,39 +54,57 @@ fun HisaabScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .background(MainBg)
             .testTag("rides_screen_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Top Summary Card: Today's Real Profit (₹) & Accepted Rides Count
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Today's Rides",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Real logged offers and confirmed earnings",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
+        }
+
+        // 1. Dark Summary Hero Card: Today's Real Earnings (Lime) & Confirmed Accepted Count
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("today_profit_summary_card"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
-                border = BorderStroke(1.dp, CockpitStroke)
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = DarkCard),
+                border = BorderStroke(1.dp, DarkBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "TODAY'S REAL PROFIT",
+                            text = "TODAY'S EARNINGS",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SunlightTextMuted
+                            fontSize = 11.sp,
+                            color = TextOnDarkMuted
                         )
-                        Text(
-                            text = "₹${state.todayProfitRupees}",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 30.sp,
-                            color = SunlightTextPrimary,
+                        AnimatedCounterText(
+                            valueText = "₹${state.todayProfitRupees}",
+                            color = LimePrimary,
+                            fontSize = 32.sp,
+                            useMonospace = true,
                             modifier = Modifier.testTag("today_profit_amount")
                         )
                     }
@@ -94,14 +116,14 @@ fun HisaabScreen(
                         Text(
                             text = "ACCEPTED RIDES",
                             style = MaterialTheme.typography.labelMedium,
-                            color = SunlightTextMuted
+                            fontSize = 11.sp,
+                            color = TextOnDarkMuted
                         )
-                        Text(
-                            text = "${state.todayAcceptedCount}",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 30.sp,
-                            color = SunlightTextPrimary,
+                        AnimatedCounterText(
+                            valueText = "${state.todayAcceptedCount}",
+                            color = CardWhite,
+                            fontSize = 32.sp,
+                            useMonospace = true,
                             modifier = Modifier.testTag("today_accepted_count")
                         )
                     }
@@ -116,14 +138,14 @@ fun HisaabScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("empty_rides_state"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
-                    border = BorderStroke(1.dp, CockpitStroke)
+                    shape = RoundedCornerShape(26.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    border = BorderStroke(1.dp, SubtleBorder)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(28.dp),
+                            .padding(32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -131,13 +153,13 @@ fun HisaabScreen(
                             text = "No rides recorded today",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = SunlightTextPrimary,
+                            color = TextPrimary,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Accepted and skipped rides will appear here",
+                            text = "Detected offers from Rapido, Uber & Ola will appear here",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = SunlightTextMuted,
+                            color = TextSecondary,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -159,19 +181,22 @@ private fun RideLogRowCard(log: RideLogEntity) {
         timeFormatter.format(Date(log.timestampMillis))
     }
     val totalDistanceKm = (log.pickupKm + log.dropKm).coerceAtLeast(0f)
+    val statusStyle = remember(log.accepted, log.statusCode) {
+        RideStatusMapper.resolve(log)
+    }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("ride_log_card_${log.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
-        border = BorderStroke(1.dp, CockpitStroke)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = DarkCard),
+        border = BorderStroke(1.dp, DarkBorder)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -183,35 +208,39 @@ private fun RideLogRowCard(log: RideLogEntity) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = CardWhite.copy(alpha = 0.10f)
+                    ) {
+                        Text(
+                            text = platformName,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CardWhite,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                     Text(
-                        text = platformName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = SunlightTextPrimary
-                    )
-                    Text(
-                        text = "• $timeString",
+                        text = timeString,
                         style = MaterialTheme.typography.labelMedium,
-                        color = SunlightTextMuted
+                        color = TextOnDarkMuted
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (log.accepted) SunlightTextPrimary else CockpitCardElevated)
-                        .border(
-                            width = 1.dp,
-                            color = if (log.accepted) SunlightTextPrimary else CockpitStroke,
-                            shape = RoundedCornerShape(8.dp)
-                        )
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(statusStyle.containerColor)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .testTag("ride_log_status_${log.id}")
                 ) {
                     Text(
-                        text = if (log.accepted) "ACCEPTED" else "SKIPPED",
+                        text = statusStyle.kind.label,
                         style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (log.accepted) ObsidianBg else SunlightTextSecondary
+                        color = statusStyle.textColor
                     )
                 }
             }
@@ -225,19 +254,19 @@ private fun RideLogRowCard(log: RideLogEntity) {
                     text = "₹${log.fareRupees}",
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 22.sp,
-                    color = SunlightTextPrimary
+                    fontSize = 26.sp,
+                    color = if (log.accepted) LimePrimary else CardWhite
                 )
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (totalDistanceKm > 0f) {
                         Text(
                             text = String.format(Locale.US, "%.1f km", totalDistanceKm),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = SunlightTextSecondary
+                            color = TextOnDarkMuted
                         )
                     }
                     if (log.trueRatePerKm > 0f) {
@@ -245,11 +274,21 @@ private fun RideLogRowCard(log: RideLogEntity) {
                             text = String.format(Locale.US, "₹%.1f/km", log.trueRatePerKm),
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = if (log.accepted) SunlightTextPrimary else SunlightTextSecondary
+                            fontSize = 14.sp,
+                            color = if (log.accepted) LimePrimary else CardWhite
                         )
                     }
                 }
+            }
+
+            if (log.dropZoneName.isNotBlank() && log.dropZoneName != "—") {
+                Text(
+                    text = log.dropZoneName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 12.sp,
+                    color = TextOnDarkMuted,
+                    maxLines = 1
+                )
             }
         }
     }

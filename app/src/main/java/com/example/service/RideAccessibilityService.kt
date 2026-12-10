@@ -430,11 +430,13 @@ class RideAccessibilityService : AccessibilityService() {
             var tAcceptAttemptedMs: Long? = null
             var tAcceptConfirmedMs: Long? = null
             var accepted = false
+            var tapExpired = false
             var finalActionResult = evaluation.actionResult
             var finalReason = evaluation.reason
 
             if (evaluation.shouldTap && acceptNode != null) {
                 if (!isEngineRunning || BuildConfig.DEBUG || !isAutoAcceptAllowed() || !isStillForeground(pkg)) {
+                    tapExpired = true
                     finalActionResult = OfferActionResult.NO_ACTION
                     finalReason = "Offer invalidated before tap (foreground changed or stopped)."
                 } else {
@@ -451,6 +453,7 @@ class RideAccessibilityService : AccessibilityService() {
                         finalActionResult = OfferActionResult.ACCEPTED
                         finalReason = "Accepted ride offer (₹${card.fareRupees})."
                     } else {
+                        tapExpired = !isStillForeground(pkg)
                         finalActionResult = OfferActionResult.NO_ACTION
                         finalReason = "Accept button click failed or offer expired — No action taken."
                     }
@@ -514,6 +517,8 @@ class RideAccessibilityService : AccessibilityService() {
 
             val code = when {
                 accepted -> "AUTO_ACCEPTED"
+                tapExpired -> "OFFER_EXPIRED"
+                tAcceptAttemptedMs != null -> "TAP_FAILED"
                 BuildConfig.DEBUG && isEligible -> "DIAGNOSTIC_ELIGIBLE"
                 BuildConfig.DEBUG -> "DIAGNOSTIC_REJECT"
                 isEligible -> "SAFE_ALERT_MATCH"

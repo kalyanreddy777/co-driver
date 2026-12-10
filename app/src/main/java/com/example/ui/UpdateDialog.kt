@@ -25,13 +25,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.service.AppUpdateInfo
-import com.example.ui.theme.CockpitCardBg
-import com.example.ui.theme.CockpitStroke
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DarkCard
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SunlightTextMuted
-import com.example.ui.theme.SunlightTextPrimary
-import com.example.ui.theme.SunlightTextSecondary
+import com.example.ui.theme.LimePrimary
+import com.example.ui.theme.SoftPillBg
+import com.example.ui.theme.SubtleBorder
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 data class AppUpdateUiState(
@@ -67,21 +68,22 @@ fun UpdateAvailableDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .testTag("app_update_dialog"),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
-            border = BorderStroke(1.dp, CockpitStroke)
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = CardWhite),
+            border = BorderStroke(1.dp, SubtleBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
+                    .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = "New Update Available!",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = SunlightTextPrimary
+                    color = TextPrimary
                 )
 
                 Text(
@@ -89,13 +91,13 @@ fun UpdateAvailableDialog(
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
-                    color = SunlightTextSecondary
+                    color = TextPrimary
                 )
 
                 Text(
                     text = info.releaseNotes,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SunlightTextMuted
+                    color = TextSecondary
                 )
 
                 if (updateState.isDownloading) {
@@ -106,38 +108,38 @@ fun UpdateAvailableDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp),
-                            color = SunlightTextPrimary,
-                            trackColor = CockpitStroke
+                            color = LimePrimary,
+                            trackColor = SoftPillBg
                         )
                         Text(
                             text = "Downloading update... ${(progress * 100f).roundToInt()}%",
                             fontFamily = JetBrainsMonoFamily,
                             fontSize = 12.sp,
-                            color = SunlightTextSecondary
+                            color = TextSecondary
                         )
                     } else {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp),
-                            color = SunlightTextPrimary,
-                            trackColor = CockpitStroke
+                            color = LimePrimary,
+                            trackColor = SoftPillBg
                         )
                         Text(
                             text = "Downloading update...",
                             fontFamily = JetBrainsMonoFamily,
                             fontSize = 12.sp,
-                            color = SunlightTextSecondary
+                            color = TextSecondary
                         )
                     }
                 }
 
                 if (updateState.needsUnknownAppsPermission) {
                     Text(
-                        text = "Allow \"Install unknown apps\" for Co-Driver in Settings, then tap Install.",
+                        text = "Allow \"Install unknown apps\" for SIdeRIde in Settings, then tap Install.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontSize = 12.sp,
-                        color = SunlightTextSecondary
+                        color = TextPrimary
                     )
                 }
 
@@ -146,7 +148,7 @@ fun UpdateAvailableDialog(
                         text = error,
                         style = MaterialTheme.typography.bodyMedium,
                         fontSize = 12.sp,
-                        color = SunlightTextPrimary
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
 
@@ -162,9 +164,9 @@ fun UpdateAvailableDialog(
                             .weight(1f)
                             .height(48.dp)
                             .testTag("update_later_button"),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, CockpitStroke),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SunlightTextSecondary)
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, SubtleBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
                     ) {
                         Text(
                             text = "Later",
@@ -183,12 +185,12 @@ fun UpdateAvailableDialog(
                             .weight(1f)
                             .height(48.dp)
                             .testTag("update_now_button"),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SunlightTextPrimary,
-                            contentColor = ObsidianBg,
-                            disabledContainerColor = CockpitStroke,
-                            disabledContentColor = SunlightTextMuted
+                            containerColor = DarkCard,
+                            contentColor = LimePrimary,
+                            disabledContainerColor = SoftPillBg,
+                            disabledContentColor = TextSecondary
                         )
                     ) {
                         Text(

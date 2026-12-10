@@ -2,28 +2,25 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Strict Minimalist Monotone Dark Palette
-val ObsidianBg = Color(0xFF090A0C)
-val CockpitSurface = Color(0xFF111317)
-val CockpitCardBg = Color(0xFF16181D)
-val CockpitCardElevated = Color(0xFF1F2229)
-val CockpitStroke = Color(0xFF2C303A)
+// SIdeRIde Reference Palette — Crisp Off-White, Electric Lime & Obsidian Cards
+val MainBg = Color(0xFFF7F8F4)
+val CardWhite = Color(0xFFFFFFFF)
+val SoftPillBg = Color(0xFFEFF1EC)
+val SubtleBorder = Color(0xFFE8EAE3)
 
-// Monotone Accents (Pure White, Silver, Slate Gray)
-val EmeraldBright = Color(0xFFE2E8F0)
-val EmeraldNeon = Color(0xFFFFFFFF)
-val EmeraldDeep = Color(0xFF272B33)
+val LimePrimary = Color(0xFFB8F52B)
+val LimePressed = Color(0xFFA4DE1E)
+val LimeSoftTint = Color(0xFFEAF9BE)
 
-val GoldProfit = Color(0xFFD1D5DB)
-val GoldDeep = Color(0xFF23272F)
+val DarkCard = Color(0xFF111512)
+val DarkCardElevated = Color(0xFF1C211D)
+val DarkBorder = Color(0xFF282E29)
 
-val CrimsonAlert = Color(0xFF9CA3AF)
-val CrimsonDeep = Color(0xFF1C1F26)
+val TextPrimary = Color(0xFF111111)
+val TextSecondary = Color(0xFF777A73)
+val TextOnDarkMuted = Color(0xFFA1A69C)
 
-val ElectricBlue = Color(0xFFE5E7EB)
-val IndigoAccent = Color(0xFFCBD5E1)
-
-val SunlightTextPrimary = Color(0xFFFFFFFF)
-val SunlightTextSecondary = Color(0xFFB0B7C3)
-val SunlightTextMuted = Color(0xFF6E7685)
-val SlateStopped = Color(0xFF3E4451)
+val StatusErrorBg = Color(0xFF2C1616)
+val StatusErrorText = Color(0xFFFF8A80)
+val StatusWarningBg = Color(0xFF2B2412)
+val StatusWarningText = Color(0xFFFFD54F)

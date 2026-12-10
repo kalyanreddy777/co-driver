@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +21,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -31,14 +33,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.CoPilotUiState
-import com.example.ui.theme.CockpitCardBg
-import com.example.ui.theme.CockpitCardElevated
-import com.example.ui.theme.CockpitStroke
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DarkBorder
+import com.example.ui.theme.DarkCard
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SunlightTextMuted
-import com.example.ui.theme.SunlightTextPrimary
-import com.example.ui.theme.SunlightTextSecondary
+import com.example.ui.theme.LimePrimary
+import com.example.ui.theme.MainBg
+import com.example.ui.theme.SubtleBorder
+import com.example.ui.theme.TextOnDarkMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,36 +62,55 @@ fun PlanReferScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .background(MainBg)
             .testTag("payment_screen_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Active Plan Status Card
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Pass & UPI",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Simple passes with direct UPI activation",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
+        }
+
+        // 1. Dark Active Plan Hero Card
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("subscription_status_card"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
-                border = BorderStroke(1.dp, CockpitStroke)
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = DarkCard),
+                border = BorderStroke(1.dp, DarkBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
+                        .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "ACTIVE SUBSCRIPTION",
                         style = MaterialTheme.typography.labelMedium,
-                        color = SunlightTextMuted
+                        fontSize = 11.sp,
+                        color = TextOnDarkMuted
                     )
                     Text(
                         text = if (hasActivePlan) state.userProfile.activePlanName else "No Active Pass",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
-                        color = SunlightTextPrimary
+                        color = if (hasActivePlan) LimePrimary else CardWhite
                     )
                     Text(
                         text = if (hasActivePlan) {
@@ -96,7 +119,7 @@ fun PlanReferScreen(
                             "Choose a pass below to activate via UPI"
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SunlightTextSecondary
+                        color = TextOnDarkMuted
                     )
                 }
             }
@@ -148,17 +171,16 @@ private fun UpiPassCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = CockpitCardBg),
-        border = BorderStroke(
-            width = if (isPrimary) 1.5.dp else 1.dp,
-            color = if (isPrimary) SunlightTextPrimary else CockpitStroke
-        )
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isPrimary) LimePrimary else CardWhite
+        ),
+        border = BorderStroke(1.dp, if (isPrimary) LimePrimary else SubtleBorder)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -166,25 +188,41 @@ private fun UpiPassCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = SunlightTextPrimary
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (isPrimary) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = DarkCard
+                        ) {
+                            Text(
+                                text = "BEST VALUE",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 10.sp,
+                                color = LimePrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                }
                 Text(
                     text = price,
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 24.sp,
-                    color = SunlightTextPrimary
+                    fontSize = 28.sp,
+                    color = TextPrimary
                 )
             }
 
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodyMedium,
-                color = SunlightTextMuted
+                color = if (isPrimary) TextPrimary.copy(alpha = 0.78f) else TextSecondary
             )
 
             Button(
@@ -193,10 +231,10 @@ private fun UpiPassCard(
                     .fillMaxWidth()
                     .height(52.dp)
                     .testTag(testTag),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isPrimary) SunlightTextPrimary else CockpitCardElevated,
-                    contentColor = if (isPrimary) ObsidianBg else SunlightTextPrimary
+                    containerColor = DarkCard,
+                    contentColor = if (isPrimary) LimePrimary else CardWhite
                 )
             ) {
                 Text(
@@ -212,7 +250,7 @@ private fun UpiPassCard(
 private fun launchUpiPayment(context: Context, amountRupees: Int, planType: String) {
     try {
         val uri = Uri.parse(
-            "upi://pay?pa=ridecopilot@upi&pn=Ride%20Profit%20CoPilot&tn=$planType&am=$amountRupees.00&cu=INR"
+            "upi://pay?pa=ridecopilot@upi&pn=SIdeRIde&tn=$planType&am=$amountRupees.00&cu=INR"
         )
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

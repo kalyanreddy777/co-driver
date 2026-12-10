@@ -1,4 +1,4 @@
 <resources>
-    <string name="app_name">Ride Profit Co-Pilot</string>
-    <string name="accessibility_service_description">Ride Profit Co-Pilot reads incoming ride fare, pickup distance, and drop location on Uber, Ola, Rapido, Namma Yatri, Porter, Swiggy, Zomato, and Blinkit to calculate true ₹/km profit and announce voice alerts.</string>
+    <string name="app_name">SIdeRIde</string>
+    <string name="accessibility_service_description">SIdeRIde reads incoming ride offers on Rapido, Uber, and Ola to filter by your minimum fare and assist with fast hands-free ride decisions.</string>
 </resources>
