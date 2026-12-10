@@ -154,7 +154,7 @@ jobs:
               --notes "Signed release build (versionCode=${APP_VERSION_CODE}, BuildConfig.DEBUG=false, signed with release keystore, auto-accept enabled by default)." \
               --latest \
               --target "${{ github.sha }}"
-            gh release view "$RELEASE_TAG" --json tagName,isPrerelease,isLatest,assets
+            gh api "repos/${{ github.repository }}/releases/latest" --jq '{tag_name, prerelease, html_url, assets: [.assets[].name]}'
           else
             if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
               gh release upload "$RELEASE_TAG" "$APK_OUT" --clobber
