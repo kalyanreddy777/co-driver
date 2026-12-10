@@ -66,20 +66,21 @@ object RideOfferValidators {
     )
 
     fun validateAndParse(
-        platform: GigPlatform,
+        platform: GigPlatform?,
         pkg: String,
         lines: List<String>,
         hasAcceptButton: Boolean,
         swipe: Boolean
     ): OfferValidationResult {
-        if (pkg !in SUPPORTED_RIDE_PACKAGES || platform.packageName != pkg) {
+        if (platform == null || pkg !in SUPPORTED_RIDE_PACKAGES || platform.packageName != pkg) {
             return OfferValidationResult(
                 isGenuineOffer = false,
                 parsedCard = null,
                 rejectionReason = "Unsupported package: $pkg"
             )
         }
-        if (lines.isEmpty()) {
+        val cleanLines = lines.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanLines.isEmpty()) {
             return OfferValidationResult(
                 isGenuineOffer = false,
                 parsedCard = null,
@@ -87,12 +88,12 @@ object RideOfferValidators {
             )
         }
 
-        val normalizedLines = lines.map { RideCardParser.normalizeLabel(it) }.filter { it.isNotBlank() }
+        val normalizedLines = cleanLines.map { RideCardParser.normalizeLabel(it) }
 
         return when (platform) {
-            GigPlatform.RAPIDO -> validateRapido(pkg, lines, normalizedLines, hasAcceptButton, swipe)
-            GigPlatform.UBER -> validateUber(pkg, lines, normalizedLines, hasAcceptButton, swipe)
-            GigPlatform.OLA -> validateOla(pkg, lines, normalizedLines, hasAcceptButton, swipe)
+            GigPlatform.RAPIDO -> validateRapido(pkg, cleanLines, normalizedLines, hasAcceptButton, swipe)
+            GigPlatform.UBER -> validateUber(pkg, cleanLines, normalizedLines, hasAcceptButton, swipe)
+            GigPlatform.OLA -> validateOla(pkg, cleanLines, normalizedLines, hasAcceptButton, swipe)
             else -> OfferValidationResult(
                 isGenuineOffer = false,
                 parsedCard = null,

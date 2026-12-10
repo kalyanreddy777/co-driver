@@ -80,8 +80,10 @@ class RideOfferValidationAndAutoAcceptTest {
     @Test
     fun `6 unrelated app containing 200 is ignored`() {
         assertFalse("com.whatsapp" in RideOfferValidators.SUPPORTED_RIDE_PACKAGES)
+        val platform = GigPlatform.fromPackageName("com.whatsapp")
+        assertNull(platform)
         val result = RideOfferValidators.validateAndParse(
-            platform = GigPlatform.OTHER,
+            platform = platform,
             pkg = "com.whatsapp",
             lines = listOf("Friend sent ₹200", "Pickup 2 km", "Accept"),
             hasAcceptButton = true,
