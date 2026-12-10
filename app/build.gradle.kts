@@ -18,12 +18,12 @@ android {
     targetSdk = 36
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     val ciRefName = System.getenv("GITHUB_REF_NAME")?.trim()
-    versionCode = ciRunNumber ?: 18
+    versionCode = ciRunNumber ?: 19
     versionName = when {
       !ciRefName.isNullOrBlank() && ciRefName.startsWith("v", ignoreCase = true) ->
         ciRefName.removePrefix("v").removePrefix("V")
       ciRunNumber != null -> "1.0.$ciRunNumber"
-      else -> "1.0.18"
+      else -> "1.0.19"
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -70,7 +70,17 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.testLogging {
+          events("passed", "skipped", "failed")
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

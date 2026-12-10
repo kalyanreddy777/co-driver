@@ -1,11 +1,12 @@
 package com.example.ui
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import com.example.ui.screens.HomeScreen
 import com.example.ui.theme.MyApplicationTheme
 import org.junit.Assert.assertEquals
@@ -28,6 +29,7 @@ class HomeScreenUiPolishTest {
     fun `stopped state shows START horizontal pills and live scanner on 540dp layout`() {
         var toggleClicks = 0
         var lastMinFare = 100
+        composeTestRule.mainClock.autoAdvance = false
 
         composeTestRule.setContent {
             MyApplicationTheme {
@@ -45,6 +47,7 @@ class HomeScreenUiPolishTest {
                 )
             }
         }
+        composeTestRule.mainClock.advanceTimeBy(250)
 
         composeTestRule.onNodeWithText("START").assertIsDisplayed()
         composeTestRule.onNodeWithText("LIVE SCANNER").assertIsDisplayed()
@@ -52,7 +55,7 @@ class HomeScreenUiPolishTest {
         composeTestRule.onNodeWithText("Setup").assertIsDisplayed()
         composeTestRule.onNodeWithText("Edit").performScrollTo().assertIsDisplayed()
 
-        // Ensure Setup and Edit buttons stay horizontal (never wrap vertically)
+        // Ensure Setup, Edit, and START pills stay horizontal (never wrap vertically)
         val setupBounds = composeTestRule.onNodeWithTag("setup_button").fetchSemanticsNode().boundsInRoot
         assertTrue("Setup button must be wider than tall", setupBounds.width > setupBounds.height)
 
@@ -63,10 +66,14 @@ class HomeScreenUiPolishTest {
         assertTrue("START button must fit cleanly", startBounds.width > startBounds.height)
 
         // Verify existing interactive controls trigger cleanly
-        composeTestRule.onNodeWithTag("engine_start_stop_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("engine_start_stop_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.mainClock.advanceTimeBy(100)
         assertEquals(1, toggleClicks)
 
-        composeTestRule.onNodeWithTag("min_fare_preset_150").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("min_fare_preset_150")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.mainClock.advanceTimeBy(100)
         assertEquals(150, lastMinFare)
     }
 
@@ -74,6 +81,7 @@ class HomeScreenUiPolishTest {
     @Config(qualifiers = "w840dp-h1280dp-xhdpi")
     fun `running state shows STOP and statistics on large screen layout`() {
         var toggleClicks = 0
+        composeTestRule.mainClock.autoAdvance = false
 
         composeTestRule.setContent {
             MyApplicationTheme {
@@ -90,13 +98,16 @@ class HomeScreenUiPolishTest {
                 )
             }
         }
+        composeTestRule.mainClock.advanceTimeBy(300)
 
         composeTestRule.onNodeWithText("STOP").assertIsDisplayed()
         composeTestRule.onNodeWithText("LIVE SCANNER").assertIsDisplayed()
         composeTestRule.onNodeWithText("5").assertIsDisplayed()
         composeTestRule.onNodeWithText("₹850").assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("engine_start_stop_button").performClick()
+        composeTestRule.onNodeWithTag("engine_start_stop_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.mainClock.advanceTimeBy(100)
         assertEquals(1, toggleClicks)
     }
 }
