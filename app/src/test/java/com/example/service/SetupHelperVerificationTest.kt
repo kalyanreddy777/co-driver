@@ -108,7 +108,6 @@ class SetupHelperVerificationTest {
     fun `SetupHelper read reflects Xiaomi OEM autostart as unverifiable and persists manual check`() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         ShadowBuild.setManufacturer("Xiaomi")
-        ShadowBuild.setBrand("Redmi")
         try {
             SetupHelper.setAutostartManualConfirmation(ctx, false)
             val before = SetupHelper.read(ctx)
