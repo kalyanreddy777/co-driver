@@ -1,8 +1,6 @@
 package com.example
 
-import android.Manifest
 import android.app.Activity
-import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -10,7 +8,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -56,7 +53,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,12 +76,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.service.AppUpdateNotificationManager
 import com.example.service.BackgroundRunStatus
 import com.example.service.SetupHelper
 import com.example.service.SetupState
 import com.example.service.UnusedAppStatus
-import com.example.service.UpdateNotificationPayload
 import com.example.ui.CoPilotViewModel
 import com.example.ui.SetupChecklist
 import com.example.ui.UpdateAvailableDialog
@@ -117,13 +111,6 @@ enum class BottomNavTab(
 
 class MainActivity : ComponentActivity() {
     private var setupState by mutableStateOf(SetupState())
-    private var pendingUpdatePayload by mutableStateOf<UpdateNotificationPayload?>(null)
-
-    private val requestNotificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        setupState = SetupHelper.read(this)
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,51 +118,26 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
-        AppUpdateNotificationManager.ensureNotificationChannel(this)
-        AppUpdateNotificationManager.syncTopicSubscription(this)
-        if (AppUpdateNotificationManager.shouldRequestNotificationPermission(this)) {
-            AppUpdateNotificationManager.markNotificationPermissionPrompted(this)
-            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        handleIncomingUpdateIntent(intent)
         setupState = SetupHelper.read(this)
         setContent {
             MyApplicationTheme {
                 RideProfitCoPilotApp(
                     setupState = setupState,
-                    pendingUpdateNotification = pendingUpdatePayload,
-                    onConsumeUpdateNotification = { pendingUpdatePayload = null },
                     onRefreshSetupState = { setupState = SetupHelper.read(this) }
                 )
             }
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIncomingUpdateIntent(intent)
-    }
-
     override fun onResume() {
         super.onResume()
         setupState = SetupHelper.read(this)
-    }
-
-    private fun handleIncomingUpdateIntent(incomingIntent: Intent?) {
-        val parsed = AppUpdateNotificationManager.parseUpdateIntent(incomingIntent)
-        if (parsed != null) {
-            pendingUpdatePayload = parsed
-            AppUpdateNotificationManager.consumeUpdateExtras(incomingIntent)
-        }
     }
 }
 
 @Composable
 fun RideProfitCoPilotApp(
     setupState: SetupState = SetupState(),
-    pendingUpdateNotification: UpdateNotificationPayload? = null,
-    onConsumeUpdateNotification: () -> Unit = {},
     onRefreshSetupState: () -> Unit = {},
     viewModel: CoPilotViewModel = viewModel()
 ) {
@@ -184,12 +146,6 @@ fun RideProfitCoPilotApp(
     var currentTab by rememberSaveable { mutableStateOf(BottomNavTab.HOME) }
     var showSetupDialog by rememberSaveable { mutableStateOf(false) }
     val activity = LocalContext.current as? Activity
-
-    LaunchedEffect(pendingUpdateNotification) {
-        val payload = pendingUpdateNotification ?: return@LaunchedEffect
-        viewModel.openUpdateFromNotification(payload)
-        onConsumeUpdateNotification()
-    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {

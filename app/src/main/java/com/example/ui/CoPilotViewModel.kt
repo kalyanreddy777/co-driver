@@ -15,7 +15,6 @@ import com.example.service.EngineKeepAliveService
 import com.example.service.InstallLaunchResult
 import com.example.service.RideAccessibilityService
 import com.example.service.SetupHelper
-import com.example.service.UpdateNotificationPayload
 import com.example.service.VoiceAnnouncer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -122,21 +121,6 @@ class CoPilotViewModel @JvmOverloads constructor(
                 _updateState.update { current ->
                     if (current.dismissedForSession) current
                     else current.copy(availableUpdate = info)
-                }
-            }
-        }
-    }
-
-    fun openUpdateFromNotification(payload: UpdateNotificationPayload) {
-        _updateState.update { it.copy(dismissedForSession = false, errorMessage = null) }
-        viewModelScope.launch {
-            val info = AppUpdateManager.checkForUpdate(getApplication())
-            if (info != null) {
-                _updateState.update {
-                    it.copy(
-                        availableUpdate = info,
-                        dismissedForSession = false
-                    )
                 }
             }
         }

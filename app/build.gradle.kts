@@ -21,20 +21,13 @@ android {
     val ciVersionCode = propVersionCode ?: System.getenv("APP_VERSION_CODE")?.trim()?.toIntOrNull()
     val ciVersionName = propVersionName ?: System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
     val ciRefName = System.getenv("GITHUB_REF_NAME")?.trim()
-    val resolvedVersionName = when {
+    versionCode = ciVersionCode ?: 26
+    versionName = when {
       ciVersionName != null -> ciVersionName.removePrefix("v").removePrefix("V")
       !ciRefName.isNullOrBlank() && ciRefName.startsWith("v", ignoreCase = true) ->
         ciRefName.removePrefix("v").removePrefix("V")
       else -> "1.0.26"
     }
-    val semParts = resolvedVersionName.split('.').mapNotNull { it.toIntOrNull() }
-    val computedSemanticCode = if (semParts.size >= 3) {
-      semParts[0] * 1_000_000 + semParts[1] * 1_000 + semParts[2]
-    } else {
-      1_000_026
-    }
-    versionCode = ciVersionCode ?: computedSemanticCode
-    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -111,8 +104,7 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
-  implementation(libs.firebase.messaging)
+  // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   // implementation(libs.androidx.camera.camera2)

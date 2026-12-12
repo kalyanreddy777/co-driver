@@ -1,35 +1,27 @@
-name: SIdeRIde Release
+name: SIdeRIde Auto Release
 
 on:
   push:
     branches:
       - main
-      - master
-    tags:
-      - "v*"
-  workflow_dispatch:
-    inputs:
-      version_name:
-        description: "Release version name without 'v' (e.g. 1.0.26, 1.0.27)"
-        required: true
-        default: "1.0.26"
-      version_code:
-        description: "Optional override Android versionCode (leave blank to auto-compute monotonic code)"
-        required: false
-        default: ""
 
 permissions:
   contents: write
 
+concurrency:
+  group: sideride-main-release
+  cancel-in-progress: false
+
 jobs:
-  test:
-    name: Verify Build & Unit Tests
-    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+  build_and_release:
+    name: Build, Verify & Auto-Publish Next Release
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -39,44 +31,6 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
-
-      - name: Verify App Compiles
-        run: ./gradlew compileDebugKotlin --no-daemon --stacktrace
-
-  release:
-    name: Build & Publish Normal Release
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Decode optional google-services.json from secrets
-        env:
-          GS_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: |
-          if [ -n "$GS_B64" ] && [ ! -f app/google-services.json ]; then
-            printf '%s' "$GS_B64" | tr -d '\r\n' | base64 -d > app/google-services.json
-            echo "CREATED_GS_FROM_SECRET=true" >> "$GITHUB_ENV"
-          else
-            echo "CREATED_GS_FROM_SECRET=false" >> "$GITHUB_ENV"
-          fi
 
       - name: Validate and decode app signing keystore
         env:
@@ -95,74 +49,68 @@ jobs:
           fi
           echo "KEYSTORE_PATH=$RUNNER_TEMP/sideride-release.jks" >> "$GITHUB_ENV"
 
-      - name: Resolve and validate monotonic version metadata
+      - name: Compute next automatic release version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO_SLUG: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
-          INPUT_VERSION_CODE: ${{ github.event.inputs.version_code }}
         run: |
           python3 - <<'EOF'
           import json, os, re, subprocess, sys
 
-          event_name = os.environ["EVENT_NAME"]
-          ref_name = os.environ["REF_NAME"]
-          if event_name == "workflow_dispatch":
-            raw_ver = os.environ.get("INPUT_VERSION_NAME", "").strip()
-            raw_code = os.environ.get("INPUT_VERSION_CODE", "").strip()
-          else:
-            raw_ver = ref_name.lstrip("vV").strip()
-            raw_code = ""
-
-          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", raw_ver):
-            print(f"::error::Invalid versionName '{raw_ver}'. Expected MAJOR.MINOR.PATCH (e.g. 1.0.26).", file=sys.stderr)
-            sys.exit(1)
-
-          major, minor, patch = (int(p) for p in raw_ver.split("."))
-          if minor >= 1000 or patch >= 1000:
-            print(f"::error::Minor/patch segments must be < 1000 for monotonic versionCode mapping.", file=sys.stderr)
-            sys.exit(1)
-
-          semantic_code = major * 1_000_000 + minor * 1_000 + patch
-          if raw_code:
-            if not re.fullmatch(r"[0-9]+", raw_code) or int(raw_code) <= 0:
-              print(f"::error::Invalid versionCode '{raw_code}'. Must be a positive integer.", file=sys.stderr)
-              sys.exit(1)
-            version_code = int(raw_code)
-          else:
-            version_code = semantic_code
-
-          # Enforce strictly increasing versionCode relative to all prior GitHub Releases.
-          prev_max_code = 25
           releases_raw = subprocess.check_output(
             ["gh", "api", f"repos/{os.environ['REPO_SLUG']}/releases?per_page=100"],
             text=True
           )
           releases = json.loads(releases_raw)
-          release_tag = f"v{raw_ver}"
-          already_published = False
-          for rel in releases:
-            if rel.get("tag_name") == release_tag and not rel.get("draft", False):
-              already_published = True
-            body = rel.get("body") or ""
-            for m in re.finditer(r"versionCode\s*=?\s*([0-9]+)", body):
-              prev_max_code = max(prev_max_code, int(m.group(1)))
 
-          if not already_published and version_code <= prev_max_code:
-            print(
-              f"::error::versionCode {version_code} must be strictly greater than previous max published versionCode {prev_max_code}.",
-              file=sys.stderr
-            )
-            sys.exit(1)
+          existing_release_tags = set()
+          best_tuple = (1, 0, 25)
+          max_version_code = 25
+
+          for rel in releases:
+            if rel.get("draft", False):
+              continue
+            tag = (rel.get("tag_name") or "").strip()
+            if tag:
+              existing_release_tags.add(tag)
+            m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag, re.IGNORECASE)
+            if m:
+              ver_tuple = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+              if ver_tuple > best_tuple:
+                best_tuple = ver_tuple
+              max_version_code = max(max_version_code, ver_tuple[2])
+            body = rel.get("body") or ""
+            for cm in re.finditer(r"versionCode\s*=?\s*([0-9]+)", body):
+              max_version_code = max(max_version_code, int(cm.group(1)))
+
+          remote_tags_out = subprocess.check_output(
+            ["git", "ls-remote", "--tags", "origin"],
+            text=True
+          )
+          existing_git_tags = set()
+          for line in remote_tags_out.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 2 and parts[1].startswith("refs/tags/"):
+              existing_git_tags.add(parts[1][len("refs/tags/"):].removesuffix("^{}"))
+
+          major, minor, patch = best_tuple
+          next_patch = patch + 1
+          while f"v{major}.{minor}.{next_patch}" in existing_release_tags or f"v{major}.{minor}.{next_patch}" in existing_git_tags:
+            next_patch += 1
+
+          next_version_name = f"{major}.{minor}.{next_patch}"
+          next_version_code = max(max_version_code + 1, next_patch)
+          next_tag = f"v{next_version_name}"
 
           with open(os.environ["GITHUB_ENV"], "a") as env_f:
-            env_f.write(f"APP_VERSION_CODE={version_code}\n")
-            env_f.write(f"APP_VERSION_NAME={raw_ver}\n")
-            env_f.write(f"RELEASE_TAG={release_tag}\n")
-            env_f.write(f"RELEASE_ALREADY_EXISTED={'true' if already_published else 'false'}\n")
-          print(f"Resolved release: tag={release_tag}, versionName={raw_ver}, versionCode={version_code}, prevMax={prev_max_code}")
+            env_f.write(f"APP_VERSION_NAME={next_version_name}\n")
+            env_f.write(f"APP_VERSION_CODE={next_version_code}\n")
+            env_f.write(f"RELEASE_TAG={next_tag}\n")
+
+          print(
+            f"Computed next version from latest published {best_tuple} (maxCode={max_version_code}) -> "
+            f"tag={next_tag}, versionName={next_version_name}, versionCode={next_version_code}"
+          )
           EOF
 
       - name: Grant execute permission for gradlew
@@ -171,7 +119,7 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon --stacktrace
 
-      - name: Build Installable APK
+      - name: Build Installable Release APK
         env:
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
@@ -182,14 +130,14 @@ jobs:
         run: |
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_PATH" ]; then
-            echo "::error::Installable APK missing at $APK_PATH"
+            echo "::error::Release APK missing at $APK_PATH"
             exit 1
           fi
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_PATH"
           CERT_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$APK_PATH")
           if echo "$CERT_OUT" | grep -qi "Android Debug"; then
-            echo "::error::Installable release APK must use the persistent SIdeRIde signing certificate."
+            echo "::error::Release APK must be signed with the persistent SIdeRIde certificate."
             exit 1
           fi
           BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH")
@@ -209,129 +157,22 @@ jobs:
           ls -lh "sideride-v${APP_VERSION_NAME}.apk"
 
       - name: Publish GitHub Release
+        if: "!contains(github.event.head_commit.message, '[skip-release]')"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA_TARGET: ${{ github.sha }}
         run: |
           APK_OUT="sideride-v${APP_VERSION_NAME}.apk"
-          if [ "$RELEASE_ALREADY_EXISTED" = "true" ]; then
-            gh release upload "$RELEASE_TAG" "$APK_OUT" --clobber
-            echo "NEW_RELEASE_CREATED=false" >> "$GITHUB_ENV"
-          else
-            gh release create "$RELEASE_TAG" "$APK_OUT" \
-              --title "SIdeRIde v${APP_VERSION_NAME}" \
-              --notes "SIdeRIde v${APP_VERSION_NAME} update (versionCode ${APP_VERSION_CODE})." \
-              --latest \
-              --target "$SHA_TARGET"
-            echo "NEW_RELEASE_CREATED=true" >> "$GITHUB_ENV"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::Release $RELEASE_TAG already exists; refusing duplicate publication."
+            exit 1
           fi
+          gh release create "$RELEASE_TAG" "$APK_OUT" \
+            --title "SIdeRIde v${APP_VERSION_NAME}" \
+            --notes "SIdeRIde v${APP_VERSION_NAME} update (versionCode ${APP_VERSION_CODE})." \
+            --latest \
+            --target "$SHA_TARGET"
 
-      - name: Send FCM Update Notification
-        if: env.NEW_RELEASE_CREATED == 'true'
-        env:
-          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-          REPO_SLUG: ${{ github.repository }}
-        run: |
-          if [ -z "$FIREBASE_SA_JSON" ]; then
-            echo "::warning::FIREBASE_SERVICE_ACCOUNT_JSON secret not configured; skipping FCM push notification."
-            exit 0
-          fi
-          python3 - <<'EOF'
-          import base64, json, os, subprocess, sys, tempfile, time, urllib.request, urllib.parse
-
-          sa = json.loads(os.environ["FIREBASE_SA_JSON"])
-          project_id = sa["project_id"]
-          client_email = sa["client_email"]
-          private_key = sa["private_key"]
-
-          now = int(time.time())
-          header = base64.urlsafe_b64encode(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()).rstrip(b"=")
-          claim = base64.urlsafe_b64encode(json.dumps({
-            "iss": client_email,
-            "scope": "https://www.googleapis.com/auth/firebase.messaging",
-            "aud": "https://oauth2.googleapis.com/token",
-            "iat": now,
-            "exp": now + 3600
-          }).encode()).rstrip(b"=")
-          signing_input = header + b"." + claim
-
-          fd, key_path = tempfile.mkstemp(prefix="fcm_", suffix=".pem", dir=os.environ.get("RUNNER_TEMP"))
-          try:
-            os.chmod(key_path, 0o600)
-            with os.fdopen(fd, "w") as kf:
-              kf.write(private_key)
-            sig = subprocess.check_output(
-              ["openssl", "dgst", "-sha256", "-sign", key_path],
-              input=signing_input
-            )
-          finally:
-            if os.path.exists(key_path):
-              os.remove(key_path)
-
-          jwt_token = (signing_input + b"." + base64.urlsafe_b64encode(sig).rstrip(b"=")).decode()
-          token_req = urllib.request.Request(
-            "https://oauth2.googleapis.com/token",
-            data=urllib.parse.urlencode({
-              "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-              "assertion": jwt_token
-            }).encode(),
-            method="POST"
-          )
-          with urllib.request.urlopen(token_req, timeout=15) as resp:
-            access_token = json.loads(resp.read().decode())["access_token"]
-
-          v_name = os.environ["APP_VERSION_NAME"]
-          v_code = os.environ["APP_VERSION_CODE"]
-          tag = os.environ["RELEASE_TAG"]
-          repo = os.environ["REPO_SLUG"]
-          title = "New SIdeRIde Update Available!"
-          body = f"SIdeRIde {tag} is now available. Update to enjoy the latest improvements."
-          release_url = f"https://github.com/{repo}/releases/tag/{tag}"
-
-          fcm_payload = json.dumps({
-            "message": {
-              "topic": "sideride_all_users",
-              "notification": {
-                "title": title,
-                "body": body
-              },
-              "data": {
-                "open_update": "true",
-                "version_name": v_name,
-                "version_code": v_code,
-                "release_tag": tag,
-                "release_url": release_url,
-                "message": body
-              },
-              "android": {
-                "priority": "high",
-                "collapse_key": f"sideride_update_{v_name}",
-                "notification": {
-                  "channel_id": "sideride_app_updates",
-                  "tag": f"sideride_update_{v_name}"
-                }
-              }
-            }
-          }).encode()
-
-          fcm_req = urllib.request.Request(
-            f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send",
-            data=fcm_payload,
-            headers={
-              "Authorization": f"Bearer {access_token}",
-              "Content-Type": "application/json; charset=utf-8"
-            },
-            method="POST"
-          )
-          with urllib.request.urlopen(fcm_req, timeout=15) as resp:
-            result = json.loads(resp.read().decode())
-            print("FCM topic notification dispatched:", result.get("name", "ok"))
-          EOF
-
-      - name: Cleanup temporary credentials
+      - name: Remove temporary decoded keystore
         if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/sideride-release.jks"
-          if [ "${CREATED_GS_FROM_SECRET:-false}" = "true" ]; then
-            rm -f app/google-services.json
-          fi
+        run: rm -f "$RUNNER_TEMP/sideride-release.jks"
