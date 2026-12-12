@@ -56,12 +56,15 @@ jobs:
       - name: Run Unit Tests
         run: |
           set +e
-          ./gradlew testDebugUnitTest --no-daemon --stacktrace
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace > test_run.log 2>&1
           TEST_EXIT=$?
+          cat test_run.log
           if [ $TEST_EXIT -ne 0 ]; then
             python3 - <<'EOF'
-          import glob, xml.etree.ElementTree as ET
-          for p in sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")):
+          import glob, re, xml.etree.ElementTree as ET
+          found_xml = False
+          for p in sorted(glob.glob("app/build/test-results/**/*.xml", recursive=True)):
+            found_xml = True
             root = ET.parse(p).getroot()
             for tc in root.findall("testcase"):
               for tag in ("failure", "error"):
@@ -69,6 +72,14 @@ jobs:
                 if el is not None:
                   msg = (el.get("message") or el.text or "Test failed").replace("\n", " ")[:400]
                   print(f"::error title={tc.attrib.get('classname','')}.{tc.attrib.get('name','')}::{msg}")
+          with open("test_run.log", "r", errors="replace") as f:
+            lines = f.read().splitlines()
+          err_lines = [l for l in lines if l.startswith("e: ") or "FAILURE:" in l or "Exception" in l or "FAILED" in l]
+          for l in err_lines[:15]:
+            print(f"::error title=GradleLog::{l[:400]}")
+          if not err_lines:
+            for l in lines[-15:]:
+              print(f"::error title=GradleTail::{l[:400]}")
           EOF
             exit $TEST_EXIT
           fi
