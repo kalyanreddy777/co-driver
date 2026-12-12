@@ -172,6 +172,7 @@ fun RideProfitCoPilotApp(
         !setupState.batteryUnrestricted ||
         !setupState.notificationsOn ||
         setupState.backgroundRunStatus == BackgroundRunStatus.RESTRICTED ||
+        (setupState.backgroundRunStatus == BackgroundRunStatus.UNVERIFIABLE && !setupState.autostartManuallyConfirmed) ||
         setupState.unusedAppStatus == UnusedAppStatus.PAUSED_IF_UNUSED
 
     Scaffold(
@@ -251,6 +252,10 @@ fun RideProfitCoPilotApp(
                     onAppInfo = { SetupHelper.openAppInfo(activity) },
                     onBattery = { SetupHelper.requestBatteryUnrestricted(activity) },
                     onAutostart = { SetupHelper.openAutostart(activity) },
+                    onManualAutostartConfirm = { confirmed ->
+                        SetupHelper.setAutostartManualConfirmation(activity, confirmed)
+                        onRefreshSetupState()
+                    },
                     onUnusedApps = { SetupHelper.openUnusedAppSettings(activity) },
                     onNotifications = { SetupHelper.openNotificationSettings(activity) },
                     onClose = { showSetupDialog = false }

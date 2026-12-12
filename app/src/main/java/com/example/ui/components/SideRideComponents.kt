@@ -93,15 +93,15 @@ object RideStatusMapper {
     fun resolve(log: RideLogEntity): RideStatusStyle {
         val code = log.statusCode.trim().uppercase()
         val kind = when {
-            log.accepted || code == "AUTO_ACCEPTED" || code == "ACCEPTED" ->
+            log.accepted || code == "RIDE_CONFIRMED" || code == "AUTO_ACCEPTED" || code == "ACCEPTED" ->
                 RideStatusKind.ACCEPTED
-            code == "DIAGNOSTIC_ELIGIBLE" || code == "WOULD_ACCEPT" || code == "SAFE_ALERT_MATCH" ->
-                RideStatusKind.WOULD_ACCEPT
-            code == "TAP_ATTEMPTED" ->
+            code == "ACCEPT_ACTION_SENT" || code == "TAP_ATTEMPTED" ->
                 RideStatusKind.TAP_ATTEMPTED
+            code == "ELIGIBLE" || code == "DIAGNOSTIC_ELIGIBLE" || code == "WOULD_ACCEPT" || code == "SAFE_ALERT_MATCH" ->
+                RideStatusKind.WOULD_ACCEPT
             code == "OFFER_EXPIRED" || code == "EXPIRED" ->
                 RideStatusKind.EXPIRED
-            code == "TAP_FAILED" || code == "FAILED" ->
+            code == "ACCEPT_FAILED" || code == "TAP_FAILED" || code == "FAILED" ->
                 RideStatusKind.FAILED
             else ->
                 RideStatusKind.BELOW_MINIMUM

@@ -66,5 +66,18 @@ class RideStatusMapperTest {
         val tapAttempt = sampleLog(accepted = false, statusCode = "TAP_ATTEMPTED")
         assertFalse(tapAttempt.accepted)
         assertEquals(RideStatusKind.TAP_ATTEMPTED, RideStatusMapper.resolve(tapAttempt).kind)
+
+        val actionSent = sampleLog(accepted = false, statusCode = "ACCEPT_ACTION_SENT")
+        assertFalse(actionSent.accepted)
+        assertEquals(RideStatusKind.TAP_ATTEMPTED, RideStatusMapper.resolve(actionSent).kind)
+
+        val confirmed = sampleLog(accepted = true, statusCode = "RIDE_CONFIRMED")
+        assertEquals(RideStatusKind.ACCEPTED, RideStatusMapper.resolve(confirmed).kind)
+
+        val acceptFailed = sampleLog(accepted = false, statusCode = "ACCEPT_FAILED")
+        assertEquals(RideStatusKind.FAILED, RideStatusMapper.resolve(acceptFailed).kind)
+
+        val eligible = sampleLog(accepted = false, statusCode = "ELIGIBLE")
+        assertEquals(RideStatusKind.WOULD_ACCEPT, RideStatusMapper.resolve(eligible).kind)
     }
 }

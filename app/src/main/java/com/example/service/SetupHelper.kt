@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import com.example.data.CoPilotRepository
 
 enum class BackgroundRunStatus {
     ENABLED,
@@ -28,7 +29,10 @@ data class SetupState(
     val batteryUnrestricted: Boolean = false,
     val notificationsOn: Boolean = false,
     val backgroundRunStatus: BackgroundRunStatus = BackgroundRunStatus.UNVERIFIABLE,
+    val autostartScreenOpened: Boolean = false,
+    val autostartManuallyConfirmed: Boolean = false,
     val unusedAppStatus: UnusedAppStatus = UnusedAppStatus.UNVERIFIABLE,
+    val unusedAppPermissionExempted: Boolean = false,
     val needsRestrictedSettingsHint: Boolean = Build.VERSION.SDK_INT >= 33
 )
 
@@ -37,12 +41,50 @@ object SetupHelper {
     fun read(ctx: Context): SetupState {
         val pm = ctx.getSystemService(PowerManager::class.java)
         val batteryOk = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
-        return SetupState(
+        val bgStatus = checkBackgroundRunStatus(ctx, batteryOk)
+        val prefs = ctx.applicationContext.getSharedPreferences(
+            CoPilotRepository.PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        val opened = prefs.getBoolean(CoPilotRepository.KEY_AUTOSTART_SCREEN_OPENED, false)
+        var manualConfirmed = prefs.getBoolean(CoPilotRepository.KEY_AUTOSTART_MANUALLY_CONFIRMED, false)
+        if (bgStatus == BackgroundRunStatus.RESTRICTED && manualConfirmed) {
+            manualConfirmed = false
+            prefs.edit().putBoolean(CoPilotRepository.KEY_AUTOSTART_MANUALLY_CONFIRMED, false).apply()
+        }
+        val unusedStatus = checkUnusedAppStatus(ctx)
+        return buildSetupState(
             accessibilityOn = isAccessibilityEnabled(ctx),
             batteryUnrestricted = batteryOk,
             notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled(),
-            backgroundRunStatus = checkBackgroundRunStatus(ctx, batteryOk),
-            unusedAppStatus = checkUnusedAppStatus(ctx)
+            backgroundRunStatus = bgStatus,
+            autostartScreenOpened = opened,
+            manualAutostartConfirmed = manualConfirmed,
+            unusedAppStatus = unusedStatus
+        )
+    }
+
+    internal fun buildSetupState(
+        accessibilityOn: Boolean,
+        batteryUnrestricted: Boolean,
+        notificationsOn: Boolean,
+        backgroundRunStatus: BackgroundRunStatus,
+        autostartScreenOpened: Boolean,
+        manualAutostartConfirmed: Boolean,
+        unusedAppStatus: UnusedAppStatus,
+        needsRestrictedSettingsHint: Boolean = Build.VERSION.SDK_INT >= 33
+    ): SetupState {
+        return SetupState(
+            accessibilityOn = accessibilityOn,
+            batteryUnrestricted = batteryUnrestricted,
+            notificationsOn = notificationsOn,
+            backgroundRunStatus = backgroundRunStatus,
+            autostartScreenOpened = autostartScreenOpened,
+            autostartManuallyConfirmed = backgroundRunStatus == BackgroundRunStatus.UNVERIFIABLE &&
+                manualAutostartConfirmed,
+            unusedAppStatus = unusedAppStatus,
+            unusedAppPermissionExempted = unusedAppStatus == UnusedAppStatus.EXEMPTED,
+            needsRestrictedSettingsHint = needsRestrictedSettingsHint
         )
     }
 
@@ -62,20 +104,42 @@ object SetupHelper {
         } catch (_: Exception) {
             false
         }
-        if (isRestricted) return BackgroundRunStatus.RESTRICTED
+        return evaluateBackgroundRunStatus(
+            isBackgroundRestricted = isRestricted,
+            hasOemAutostartList = oemAutostartCandidates().isNotEmpty(),
+            batteryUnrestricted = batteryUnrestricted
+        )
+    }
 
-        // Only stock-like devices without a proprietary OEM autostart list can be fully verified via standard APIs.
-        return if (oemAutostartCandidates().isEmpty()) {
+    internal fun evaluateBackgroundRunStatus(
+        isBackgroundRestricted: Boolean,
+        hasOemAutostartList: Boolean,
+        batteryUnrestricted: Boolean
+    ): BackgroundRunStatus {
+        if (isBackgroundRestricted) return BackgroundRunStatus.RESTRICTED
+        return if (!hasOemAutostartList) {
             if (batteryUnrestricted) BackgroundRunStatus.ENABLED else BackgroundRunStatus.RESTRICTED
         } else {
-            // Public Android APIs cannot read proprietary OEM autostart switches (MIUI/ColorOS/OriginOS/EMUI/etc.).
             BackgroundRunStatus.UNVERIFIABLE
         }
     }
 
     fun checkUnusedAppStatus(ctx: Context): UnusedAppStatus {
+        return evaluateUnusedAppStatus(
+            sdkInt = Build.VERSION.SDK_INT,
+            readAutoRevokeWhitelisted = { ctx.packageManager.isAutoRevokeWhitelisted }
+        )
+    }
+
+    internal fun evaluateUnusedAppStatus(
+        sdkInt: Int,
+        readAutoRevokeWhitelisted: () -> Boolean
+    ): UnusedAppStatus {
+        if (sdkInt < Build.VERSION_CODES.R) {
+            return UnusedAppStatus.UNVERIFIABLE
+        }
         return try {
-            if (ctx.packageManager.isAutoRevokeWhitelisted) {
+            if (readAutoRevokeWhitelisted()) {
                 UnusedAppStatus.EXEMPTED
             } else {
                 UnusedAppStatus.PAUSED_IF_UNUSED
@@ -83,6 +147,26 @@ object SetupHelper {
         } catch (_: Exception) {
             UnusedAppStatus.UNVERIFIABLE
         }
+    }
+
+    fun setAutostartManualConfirmation(ctx: Context, confirmed: Boolean) {
+        val prefs = ctx.applicationContext.getSharedPreferences(
+            CoPilotRepository.PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        val batteryOk = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+        val bgStatus = checkBackgroundRunStatus(ctx, batteryOk)
+        val allowed = confirmed && bgStatus != BackgroundRunStatus.RESTRICTED
+        prefs.edit().putBoolean(CoPilotRepository.KEY_AUTOSTART_MANUALLY_CONFIRMED, allowed).apply()
+    }
+
+    private fun markAutostartOpened(ctx: Context) {
+        ctx.applicationContext
+            .getSharedPreferences(CoPilotRepository.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(CoPilotRepository.KEY_AUTOSTART_SCREEN_OPENED, true)
+            .apply()
     }
 
     fun openAccessibilitySettings(a: Activity) =
@@ -122,6 +206,7 @@ object SetupHelper {
 
     /** Opens the brand's Autostart / background-run screen. Falls back to App info. */
     fun openAutostart(a: Activity) {
+        markAutostartOpened(a)
         for ((pkg, cls) in oemAutostartCandidates()) {
             if (launch(a, Intent().setComponent(ComponentName(pkg, cls)))) return
         }

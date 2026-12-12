@@ -114,6 +114,8 @@ class CoPilotRepository(
         const val KEY_CONSECUTIVE_SKIPS = "consecutive_skips_count"
         const val KEY_COOLDOWN_PAUSED = "anti_ban_cooldown_paused"
         const val KEY_ACTIVE_TRIP_PLATFORM = "active_trip_platform_id"
+        const val KEY_AUTOSTART_SCREEN_OPENED = "oem_autostart_screen_opened"
+        const val KEY_AUTOSTART_MANUALLY_CONFIRMED = "oem_autostart_manually_confirmed"
 
         const val DEFAULT_MIN_PAYOUT = 100
         const val DEFAULT_AUTO_ACCEPT_ENABLED = true

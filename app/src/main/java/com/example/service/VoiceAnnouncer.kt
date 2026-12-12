@@ -4,6 +4,7 @@ import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import com.example.data.RideLogEntity
+import com.example.data.RideResultState
 import java.util.Locale
 
 /**
@@ -32,6 +33,23 @@ class VoiceAnnouncer(context: Context) {
         fun formatRideSkippedPhrase(): String =
             "తక్కువ రేటు, స్కిప్"
 
+        fun formatRidePhraseForState(state: RideResultState, fareRupees: Int): Pair<String, String> {
+            return when (state) {
+                RideResultState.BELOW_MINIMUM ->
+                    formatRideSkippedPhrase() to "Thakkuva rate, skip"
+                RideResultState.ELIGIBLE ->
+                    "రూపాయలు $fareRupees, అర్హమైన రైడ్" to "Rupees $fareRupees, eligible ride"
+                RideResultState.ACCEPT_ACTION_SENT ->
+                    "రూపాయలు $fareRupees, యాక్సెప్ట్ పంపించాను" to "Rupees $fareRupees, accept pampinchaanu"
+                RideResultState.RIDE_CONFIRMED ->
+                    "రూపాయలు $fareRupees, రైడ్ కన్ఫర్మ్ అయ్యింది" to "Rupees $fareRupees, ride confirm ayyindi"
+                RideResultState.ACCEPT_FAILED ->
+                    "యాక్సెప్ట్ ఫెయిల్ అయ్యింది" to "Accept fail ayyindi"
+                RideResultState.OFFER_EXPIRED ->
+                    "ఆఫర్ ముగిసింది" to "Offer mugisindi"
+            }
+        }
+
         private fun isPreferredMaleVoiceName(name: String): Boolean {
             return name.contains("male", ignoreCase = true) ||
                 name.contains("te-in-x-tem", ignoreCase = true) ||
@@ -50,19 +68,38 @@ class VoiceAnnouncer(context: Context) {
         }
     }
 
+    fun announceRideState(
+        state: RideResultState,
+        fareRupees: Int,
+        enabled: Boolean = true
+    ): String {
+        val (teluguScript, phoneticFallback) = formatRidePhraseForState(state, fareRupees)
+        if (enabled && isReady) {
+            speakInstant(teluguScript, phoneticFallback)
+        }
+        return teluguScript
+    }
+
     fun announceRideDecision(
         log: RideLogEntity,
         enabled: Boolean = true
     ): String {
-        val teluguScript = if (log.accepted) {
-            formatRideAcceptedPhrase(log.fareRupees)
-        } else {
-            formatRideSkippedPhrase()
-        }
-        val phoneticFallback = if (log.accepted) {
-            "Rupees ${log.fareRupees}, okay cheshaanu"
-        } else {
-            "Thakkuva rate, skip"
+        val code = log.statusCode.trim().uppercase()
+        val (teluguScript, phoneticFallback) = when {
+            log.accepted && code == RideResultState.RIDE_CONFIRMED.name ->
+                formatRidePhraseForState(RideResultState.RIDE_CONFIRMED, log.fareRupees)
+            log.accepted ->
+                formatRideAcceptedPhrase(log.fareRupees) to "Rupees ${log.fareRupees}, okay cheshaanu"
+            code == RideResultState.ACCEPT_ACTION_SENT.name || code == "TAP_ATTEMPTED" ->
+                formatRidePhraseForState(RideResultState.ACCEPT_ACTION_SENT, log.fareRupees)
+            code == RideResultState.ELIGIBLE.name || code == "DIAGNOSTIC_ELIGIBLE" || code == "SAFE_ALERT_MATCH" ->
+                formatRidePhraseForState(RideResultState.ELIGIBLE, log.fareRupees)
+            code == RideResultState.ACCEPT_FAILED.name || code == "TAP_FAILED" ->
+                formatRidePhraseForState(RideResultState.ACCEPT_FAILED, log.fareRupees)
+            code == RideResultState.OFFER_EXPIRED.name ->
+                formatRidePhraseForState(RideResultState.OFFER_EXPIRED, log.fareRupees)
+            else ->
+                formatRidePhraseForState(RideResultState.BELOW_MINIMUM, log.fareRupees)
         }
 
         if (enabled && isReady) {

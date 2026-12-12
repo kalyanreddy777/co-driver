@@ -1,6 +1,7 @@
 package com.example.service
 
 import com.example.data.GigPlatform
+import com.example.data.RideResultState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -149,8 +150,9 @@ class RideOfferValidationAndAutoAcceptTest {
             lastProcessedFingerprint = null
         )
         assertEquals(FareEligibility.ELIGIBLE, eval.eligibility)
+        assertEquals(RideResultState.ACCEPT_ACTION_SENT, eval.resultState)
         assertTrue(eval.shouldTap)
-        assertEquals(OfferActionResult.ACCEPTED, eval.actionResult)
+        assertEquals(OfferActionResult.ACCEPT_ACTION_SENT, eval.actionResult)
     }
 
     @Test
@@ -220,8 +222,9 @@ class RideOfferValidationAndAutoAcceptTest {
         )
         assertFalse(eval.isDuplicate)
         assertEquals(FareEligibility.ELIGIBLE, eval.eligibility)
+        assertEquals(RideResultState.ACCEPT_ACTION_SENT, eval.resultState)
         assertTrue(eval.shouldTap)
-        assertEquals(OfferActionResult.ACCEPTED, eval.actionResult)
+        assertEquals(OfferActionResult.ACCEPT_ACTION_SENT, eval.actionResult)
     }
 
     @Test
@@ -281,5 +284,135 @@ class RideOfferValidationAndAutoAcceptTest {
         )
         assertTrue(genuine.isGenuineOffer)
         assertEquals(135, genuine.parsedCard?.fareRupees)
+    }
+
+    @Test
+    fun `excluded delivery apps Swiggy Zomato Blinkit are never treated as supported ride apps`() {
+        val excluded = listOf("in.swiggy.deliveryapp", "com.application.zomato.partner", "com.grofers.partner")
+        for (pkg in excluded) {
+            assertFalse(pkg in RideOfferValidators.SUPPORTED_RIDE_PACKAGES)
+            assertNull(GigPlatform.fromPackageName(pkg))
+        }
+    }
+
+    @Test
+    fun `Rapido parsing handles extra duty base fare and post-accept confirmation and expiry`() {
+        val offer = RideOfferValidators.validateAndParse(
+            platform = GigPlatform.RAPIDO,
+            pkg = GigPlatform.RAPIDO.packageName,
+            lines = listOf("ఆటో ఎక్స్ట్రా డ్యూటీ", "₹226 + ₹6", "0.8 km", "15.4 km", "అంగీకరించండి"),
+            hasAcceptButton = true,
+            swipe = false
+        )
+        assertTrue(offer.isGenuineOffer)
+        assertEquals(226, offer.parsedCard?.fareRupees)
+
+        assertEquals(
+            PostAcceptOutcome.STILL_ON_OFFER,
+            RideOfferValidators.detectPostAcceptOutcome(
+                platform = GigPlatform.RAPIDO,
+                pkg = GigPlatform.RAPIDO.packageName,
+                lines = listOf("₹226 + ₹6", "0.8 km", "అంగీకరించండి"),
+                hasAcceptButton = true,
+                expectedFareRupees = 226
+            )
+        )
+        assertEquals(
+            PostAcceptOutcome.CONFIRMED,
+            RideOfferValidators.detectPostAcceptOutcome(
+                platform = GigPlatform.RAPIDO,
+                pkg = GigPlatform.RAPIDO.packageName,
+                lines = listOf("Navigate to pickup", "Enter OTP 4821", "Call Customer"),
+                hasAcceptButton = false,
+                expectedFareRupees = 226
+            )
+        )
+        assertEquals(
+            PostAcceptOutcome.EXPIRED,
+            RideOfferValidators.detectPostAcceptOutcome(
+                platform = GigPlatform.RAPIDO,
+                pkg = GigPlatform.RAPIDO.packageName,
+                lines = listOf("Order taken by another captain", "Searching for orders"),
+                hasAcceptButton = false,
+                expectedFareRupees = 226
+            )
+        )
+    }
+
+    @Test
+    fun `Uber parsing handles UberGo surge upfront fare modal rejection and post-accept states`() {
+        val offer = RideOfferValidators.validateAndParse(
+            platform = GigPlatform.UBER,
+            pkg = GigPlatform.UBER.packageName,
+            lines = listOf("UberGo", "₹185 • Includes ₹20 surge", "4 mins (1.2 km) away", "15 mins (5.4 km)", "Tap to accept"),
+            hasAcceptButton = true,
+            swipe = false
+        )
+        assertTrue(offer.isGenuineOffer)
+        assertEquals(185, offer.parsedCard?.fareRupees)
+
+        val goOfflineModal = RideOfferValidators.validateAndParse(
+            platform = GigPlatform.UBER,
+            pkg = GigPlatform.UBER.packageName,
+            lines = listOf("Go offline?", "You won't receive new requests", "Confirm", "₹450"),
+            hasAcceptButton = true,
+            swipe = false
+        )
+        assertFalse(goOfflineModal.isGenuineOffer)
+
+        assertEquals(
+            PostAcceptOutcome.CONFIRMED,
+            RideOfferValidators.detectPostAcceptOutcome(
+                platform = GigPlatform.UBER,
+                pkg = GigPlatform.UBER.packageName,
+                lines = listOf("Picking up Rahul", "4 mins away", "Navigate", "Waybill"),
+                hasAcceptButton = false,
+                expectedFareRupees = 185
+            )
+        )
+        assertEquals(
+            PostAcceptOutcome.EXPIRED,
+            RideOfferValidators.detectPostAcceptOutcome(
+                platform = GigPlatform.UBER,
+                pkg = GigPlatform.UBER.packageName,
+                lines = listOf("Request no longer available", "Finding trips"),
+                hasAcceptButton = false,
+                expectedFareRupees = 185
+            )
+        )
+        assertEquals(
+            PostAcceptOutcome.FAILED,
+            RideOfferValidators.detectPostAcceptOutcome(
+                platform = GigPlatform.UBER,
+                pkg = GigPlatform.UBER.packageName,
+                lines = listOf("Unable to accept trip", "Try again"),
+                hasAcceptButton = false,
+                expectedFareRupees = 185
+            )
+        )
+    }
+
+    @Test
+    fun `Ola post-accept confirmation and expiry are detected distinctly`() {
+        assertEquals(
+            PostAcceptOutcome.CONFIRMED,
+            RideOfferValidators.detectPostAcceptOutcome(
+                platform = GigPlatform.OLA,
+                pkg = GigPlatform.OLA.packageName,
+                lines = listOf("Reach pickup in 5 mins", "Call customer", "Enter OTP"),
+                hasAcceptButton = false,
+                expectedFareRupees = 135
+            )
+        )
+        assertEquals(
+            PostAcceptOutcome.EXPIRED,
+            RideOfferValidators.detectPostAcceptOutcome(
+                platform = GigPlatform.OLA,
+                pkg = GigPlatform.OLA.packageName,
+                lines = listOf("On Duty", "Searching for bookings"),
+                hasAcceptButton = false,
+                expectedFareRupees = 135
+            )
+        )
     }
 }

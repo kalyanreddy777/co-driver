@@ -1,6 +1,7 @@
 package com.example.service
 
 import com.example.data.GigPlatform
+import com.example.data.RideResultState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -42,8 +43,9 @@ class AutoAcceptEvaluatorTest {
             lastProcessedFingerprint = null
         )
         assertEquals(FareEligibility.ELIGIBLE, result.eligibility)
+        assertEquals(RideResultState.ACCEPT_ACTION_SENT, result.resultState)
         assertTrue(result.shouldTap)
-        assertEquals(OfferActionResult.ACCEPTED, result.actionResult)
+        assertEquals(OfferActionResult.ACCEPT_ACTION_SENT, result.actionResult)
     }
 
     @Test
@@ -60,8 +62,9 @@ class AutoAcceptEvaluatorTest {
             lastProcessedFingerprint = null
         )
         assertEquals(FareEligibility.ELIGIBLE, result.eligibility)
+        assertEquals(RideResultState.ACCEPT_ACTION_SENT, result.resultState)
         assertTrue(result.shouldTap)
-        assertEquals(OfferActionResult.ACCEPTED, result.actionResult)
+        assertEquals(OfferActionResult.ACCEPT_ACTION_SENT, result.actionResult)
     }
 
     @Test
@@ -187,14 +190,35 @@ class AutoAcceptEvaluatorTest {
     }
 
     @Test
-    fun `parser supports telugu and english accept labels and rejects unrelated text`() {
+    fun `parser supports telugu and english accept labels including countdown suffixes`() {
         assertTrue(RideCardParser.isAcceptLabel("  Accept  "))
         assertTrue(RideCardParser.isAcceptLabel("ACCEPT RIDE"))
+        assertTrue(RideCardParser.isAcceptLabel("Tap to accept"))
+        assertTrue(RideCardParser.isAcceptLabel("Accept (14s)"))
+        assertTrue(RideCardParser.isAcceptLabel("Accept Trip • 12s"))
         assertTrue(RideCardParser.isAcceptLabel("Confirm"))
         assertTrue(RideCardParser.isAcceptLabel("  అంగీకరించండి  "))
+        assertTrue(RideCardParser.isAcceptLabel("ట్రిప్ అంగీకరించండి"))
         assertFalse(RideCardParser.isAcceptLabel("Terms accepted"))
+        assertFalse(RideCardParser.isAcceptLabel("Accepts cash"))
         assertFalse(RideCardParser.isAcceptLabel("Auto-accept active"))
         assertFalse(RideCardParser.isAcceptLabel("Decline"))
+
+        val fp1 = AutoAcceptEvaluator.buildOfferFingerprint(
+            packageName = GigPlatform.OLA.packageName,
+            fareRupees = 140,
+            dropText = "Gachibowli",
+            acceptLabel = "Accept (14s)",
+            lines = listOf("Ola Mini", "₹140", "Accept (14s)", "Drop: Gachibowli")
+        )
+        val fp2 = AutoAcceptEvaluator.buildOfferFingerprint(
+            packageName = GigPlatform.OLA.packageName,
+            fareRupees = 140,
+            dropText = "Gachibowli",
+            acceptLabel = "Accept (13s)",
+            lines = listOf("Ola Mini", "₹140", "Accept (13s)", "Drop: Gachibowli")
+        )
+        assertEquals(fp1, fp2)
 
         val parsed = RideCardParser.parse(
             platform = GigPlatform.RAPIDO,

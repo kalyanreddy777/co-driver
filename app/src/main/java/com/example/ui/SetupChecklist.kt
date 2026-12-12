@@ -61,6 +61,7 @@ fun SetupChecklist(
     onAppInfo: () -> Unit,
     onBattery: () -> Unit,
     onAutostart: () -> Unit,
+    onManualAutostartConfirm: (Boolean) -> Unit = {},
     onUnusedApps: () -> Unit,
     onNotifications: () -> Unit,
     onClose: (() -> Unit)? = null
@@ -123,6 +124,7 @@ fun SetupChecklist(
                 label = "1. Accessibility service",
                 done = state.accessibilityOn,
                 action = "Open",
+                statusHint = if (!state.accessibilityOn) "Required — tap Open to enable" else null,
                 onClick = onAccessibility
             )
 
@@ -163,6 +165,7 @@ fun SetupChecklist(
                 label = "2. Battery: No restrictions",
                 done = state.batteryUnrestricted,
                 action = "Allow",
+                statusHint = if (!state.batteryUnrestricted) "Incomplete — battery optimization active" else null,
                 onClick = onBattery
             )
 
@@ -171,6 +174,7 @@ fun SetupChecklist(
                 label = "3. Notifications (engine status)",
                 done = state.notificationsOn,
                 action = "Allow",
+                statusHint = if (!state.notificationsOn) "Incomplete — notifications disabled" else null,
                 onClick = onNotifications
             )
 
@@ -183,10 +187,21 @@ fun SetupChecklist(
                 icon = Icons.Outlined.PlayCircle,
                 label = "4. Autostart / background run",
                 done = bgDone,
+                verifiedBadgeText = "Enabled",
                 action = "Open",
-                unverifiableHint = if (state.backgroundRunStatus == BackgroundRunStatus.UNVERIFIABLE) {
-                    "Verify in device settings (OEM setting cannot be read by Android)"
-                } else null,
+                statusHint = when (state.backgroundRunStatus) {
+                    BackgroundRunStatus.ENABLED -> null
+                    BackgroundRunStatus.RESTRICTED -> "Incomplete — background execution restricted by Android"
+                    BackgroundRunStatus.UNVERIFIABLE -> if (state.autostartManuallyConfirmed) {
+                        "Manually confirmed by you (OEM autostart cannot be read by Android)"
+                    } else {
+                        "Manual check required — open OEM Settings, enable Autostart, then confirm"
+                    }
+                },
+                manualConfirmed = state.backgroundRunStatus == BackgroundRunStatus.UNVERIFIABLE &&
+                    state.autostartManuallyConfirmed,
+                showManualConfirmAction = state.backgroundRunStatus == BackgroundRunStatus.UNVERIFIABLE,
+                onManualConfirm = onManualAutostartConfirm,
                 onClick = onAutostart
             )
 
@@ -199,10 +214,13 @@ fun SetupChecklist(
                 icon = Icons.Outlined.PauseCircle,
                 label = "5. Turn off \"Pause app activity if unused\"",
                 done = unusedDone,
+                verifiedBadgeText = "Exempted",
                 action = "Open",
-                unverifiableHint = if (state.unusedAppStatus == UnusedAppStatus.UNVERIFIABLE) {
-                    "Verify in App info"
-                } else null,
+                statusHint = when (state.unusedAppStatus) {
+                    UnusedAppStatus.EXEMPTED -> "Permission auto-revoke exemption active (unused-app pause off)"
+                    UnusedAppStatus.PAUSED_IF_UNUSED -> "Incomplete — permission auto-revoke / pause-if-unused active"
+                    UnusedAppStatus.UNVERIFIABLE -> "Check manually in App info (OS did not expose exemption state)"
+                },
                 onClick = onUnusedApps
             )
 
@@ -237,7 +255,11 @@ private fun SetupStepRow(
     label: String,
     done: Boolean?,
     action: String,
-    unverifiableHint: String? = null,
+    verifiedBadgeText: String = "Enabled",
+    statusHint: String? = null,
+    manualConfirmed: Boolean = false,
+    showManualConfirmAction: Boolean = false,
+    onManualConfirm: (Boolean) -> Unit = {},
     onClick: () -> Unit
 ) {
     Surface(
@@ -245,83 +267,149 @@ private fun SetupStepRow(
         color = MainBg,
         border = BorderStroke(1.dp, SubtleBorder)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(if (done == true) LimePrimary else CardWhite),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = if (done == true) Icons.Filled.Check else icon,
-                    contentDescription = null,
-                    tint = TextPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-                if (!unverifiableHint.isNullOrBlank()) {
-                    Text(
-                        text = unverifiableHint,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 11.sp,
-                        color = TextSecondary
-                    )
-                }
-            }
-
-            if (done == true) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = LimePrimary
-                ) {
-                    Text(
-                        text = "Enabled",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            } else {
-                Button(
-                    onClick = onClick,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 72.dp, minHeight = 36.dp)
-                        .height(36.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DarkCard,
-                        contentColor = CardWhite
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (done == true) LimePrimary else CardWhite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (done == true) Icons.Filled.Check else icon,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(18.dp)
                     )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = action,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
                     )
+                    if (!statusHint.isNullOrBlank()) {
+                        Text(
+                            text = statusHint,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                when {
+                    done == true -> {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = LimePrimary
+                        ) {
+                            Text(
+                                text = verifiedBadgeText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    manualConfirmed -> {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = SoftPillBg,
+                            border = BorderStroke(1.dp, SubtleBorder)
+                        ) {
+                            Text(
+                                text = "Manual check",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Button(
+                            onClick = onClick,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 72.dp, minHeight = 36.dp)
+                                .height(36.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DarkCard,
+                                contentColor = CardWhite
+                            )
+                        ) {
+                            Text(
+                                text = action,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showManualConfirmAction) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (manualConfirmed) {
+                        OutlinedButton(
+                            onClick = onClick,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp),
+                            shape = RoundedCornerShape(17.dp),
+                            border = BorderStroke(1.dp, SubtleBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                        ) {
+                            Text("Open settings", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = { onManualConfirm(false) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp),
+                            shape = RoundedCornerShape(17.dp),
+                            border = BorderStroke(1.dp, SubtleBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
+                        ) {
+                            Text("Reset check", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onManualConfirm(true) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp),
+                            shape = RoundedCornerShape(17.dp),
+                            border = BorderStroke(1.dp, SubtleBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                        ) {
+                            Text("Mark checked", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }

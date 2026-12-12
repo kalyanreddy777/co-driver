@@ -13,18 +13,21 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.example.BuildConfig
 import com.example.data.AppDatabase
 import com.example.data.CoPilotRepository
 import com.example.data.EngineMode
 import com.example.data.GigPlatform
 import com.example.data.RideLogEntity
+import com.example.data.RideResultState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,7 +122,25 @@ class RideAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var activeOfferFingerprint: String? = null
+    @Volatile private var pendingAccept: PendingAcceptAttempt? = null
     @Volatile private var lastDumpAtMs = 0L
+
+    private data class PendingAcceptAttempt(
+        val pkg: String,
+        val platform: GigPlatform,
+        val fareRupees: Int,
+        val fingerprint: String,
+        val sentElapsedMs: Long,
+        val baseLatencySummary: String,
+        @Volatile var rowId: Long = 0L,
+        @Volatile var resolved: Boolean = false
+    )
+
+    private enum class ClickDispatchStatus {
+        SENT,
+        EXPIRED,
+        FAILED
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -151,10 +172,49 @@ class RideAccessibilityService : AccessibilityService() {
         val e = event ?: return
         val eventElapsedMs = SystemClock.elapsedRealtime()
         val pkg = e.packageName?.toString()?.trim() ?: return
-        if (pkg !in activePackageNames || isForegroundBlocked()) return
-        val eventName = AccessibilityEvent.eventTypeToString(e.eventType)
-
+        if (pkg !in activePackageNames) return
         val recognized = GigPlatform.fromPackageName(pkg) ?: return
+        val eventType = e.eventType
+
+        if (!isEngineRunning) {
+            val eventName = AccessibilityEvent.eventTypeToString(eventType)
+            val nowWallMs = System.currentTimeMillis()
+            _diagnostics.update { current ->
+                current.copy(
+                    serviceConnected = isServiceActive,
+                    engineRunning = false,
+                    detectedPackage = pkg,
+                    recognizedPlatform = recognized.displayName,
+                    lastEventReceived = true,
+                    lastEventType = eventName,
+                    lastEventTimeMillis = nowWallMs,
+                    scanStarted = false,
+                    actionResult = OfferActionResult.NO_ACTION.label,
+                    lastReason = "Engine is stopped"
+                )
+            }
+            return
+        }
+
+        // Prioritize window state transitions immediately with 0ms delay so incoming ride overlays
+        // are evaluated right away; lightly coalesce rapid content updates.
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            mainHandler.removeCallbacks(trailingScan)
+            trailingPkg = null
+            requestScan(pkg, eventElapsedMs)
+        } else {
+            val nowUptime = SystemClock.uptimeMillis()
+            if (nowUptime - lastScanStartMs >= MIN_CONTENT_SCAN_GAP_MS) {
+                requestScan(pkg, eventElapsedMs)
+            } else {
+                trailingPkg = pkg
+                trailingEventElapsedMs = eventElapsedMs
+                mainHandler.removeCallbacks(trailingScan)
+                mainHandler.postDelayed(trailingScan, MIN_CONTENT_SCAN_GAP_MS)
+            }
+        }
+
+        val eventName = AccessibilityEvent.eventTypeToString(eventType)
         val nowWallMs = System.currentTimeMillis()
         _diagnostics.update { current ->
             current.copy(
@@ -167,30 +227,19 @@ class RideAccessibilityService : AccessibilityService() {
                 lastEventTimeMillis = nowWallMs
             )
         }
-
-        if (!isEngineRunning) {
-            _diagnostics.update {
-                it.copy(
-                    scanStarted = false,
-                    actionResult = OfferActionResult.NO_ACTION.label,
-                    lastReason = "Engine is stopped"
-                )
-            }
-            return
-        }
-
-        val nowUptime = SystemClock.uptimeMillis()
-        if (nowUptime - lastScanStartMs >= MIN_SCAN_GAP_MS) {
-            requestScan(pkg, eventElapsedMs)
-        } else {
-            trailingPkg = pkg
-            trailingEventElapsedMs = eventElapsedMs
-            mainHandler.removeCallbacks(trailingScan)
-            mainHandler.postDelayed(trailingScan, MIN_SCAN_GAP_MS)
-        }
     }
 
     private fun activeWindowPackageName(): String {
+        val windowList = runCatching { windows }.getOrNull()
+        val activeFromWindows = windowList?.firstOrNull { it.isActive }?.root?.let { r ->
+            try {
+                r.packageName?.toString()?.trim().orEmpty()
+            } finally {
+                recycleCompat(r)
+            }
+        }
+        if (!activeFromWindows.isNullOrBlank()) return activeFromWindows
+
         val active = rootInActiveWindow ?: return ""
         return try {
             active.packageName?.toString()?.trim().orEmpty()
@@ -199,22 +248,77 @@ class RideAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isForegroundBlocked(): Boolean {
+    private fun isForegroundBlocked(preloadedWindows: List<AccessibilityWindowInfo>? = null): Boolean {
+        val windowList = preloadedWindows ?: runCatching { windows }.getOrNull().orEmpty()
+        for (win in windowList) {
+            if (win.type == AccessibilityWindowInfo.TYPE_SYSTEM) continue
+            val root = win.root ?: continue
+            val winPkg = try {
+                root.packageName?.toString()?.trim().orEmpty()
+            } finally {
+                recycleCompat(root)
+            }
+            if (winPkg.isNotBlank() &&
+                (win.isActive || win.type == AccessibilityWindowInfo.TYPE_APPLICATION) &&
+                AccessibilitySafetyPolicy.isPaymentOrSensitivePackage(winPkg)
+            ) {
+                return true
+            }
+        }
         val active = activeWindowPackageName()
         return active.isNotBlank() && AccessibilitySafetyPolicy.isPaymentOrSensitivePackage(active)
     }
 
+    private fun windowPriorityScore(win: AccessibilityWindowInfo): Int {
+        val overlayScore = if (win.type == AccessibilityWindowInfo.TYPE_APPLICATION_OVERLAY) 1_000_000 else 0
+        val activeScore = if (win.isActive) 100_000 else 0
+        return overlayScore + activeScore + win.layer
+    }
+
     private fun scanBestWindow(pkg: String): ScreenScan? {
-        var roots = windows.mapNotNull { it.root }.filter { it.packageName?.toString() == pkg }
-        if (roots.isEmpty()) {
-            roots = listOfNotNull(rootInActiveWindow).filter { it.packageName?.toString() == pkg }
+        val allWindows = runCatching { windows }.getOrNull().orEmpty()
+        if (isForegroundBlocked(allWindows)) return null
+
+        val prioritizedRoots = ArrayList<AccessibilityNodeInfo>(allWindows.size.coerceAtLeast(1))
+        val matchingWindows = allWindows.sortedByDescending { windowPriorityScore(it) }
+        for (win in matchingWindows) {
+            val root = win.root ?: continue
+            val rootPkg = root.packageName?.toString()?.trim()
+            if (rootPkg == pkg) {
+                prioritizedRoots.add(root)
+            } else {
+                recycleCompat(root)
+            }
         }
+        if (prioritizedRoots.isEmpty()) {
+            val active = rootInActiveWindow
+            if (active != null) {
+                if (active.packageName?.toString()?.trim() == pkg) {
+                    prioritizedRoots.add(active)
+                } else {
+                    recycleCompat(active)
+                }
+            }
+        }
+
         var best: ScreenScan? = null
-        for (root in roots) {
+        for (i in prioritizedRoots.indices) {
+            val root = prioritizedRoots[i]
             val scan = collectScreen(root, pkg)
-            if (best == null || (best.acceptNode == null &&
-                    (scan.acceptNode != null || scan.lines.size > best.lines.size))) {
+            recycleCompat(root)
+            if (best == null) {
                 best = scan
+            } else if (best.acceptNode == null && (scan.acceptNode != null || scan.lines.size > best.lines.size)) {
+                best = scan
+            } else {
+                recycleCompat(scan.acceptNode)
+            }
+            // Fast early exit as soon as the highest-priority window yields an Accept control
+            if (best.acceptNode != null) {
+                for (j in (i + 1) until prioritizedRoots.size) {
+                    recycleCompat(prioritizedRoots[j])
+                }
+                break
             }
         }
         return best
@@ -236,11 +340,15 @@ class RideAccessibilityService : AccessibilityService() {
                 Log.w(TAG, "Scan failed | package=$pkg | error=${e.message}")
             } finally {
                 scanInFlight.set(false)
-                pendingPkg?.let { p ->
-                    val ts = pendingEventElapsedMs
+                val nextPkg = pendingPkg
+                if (nextPkg != null && isEngineRunning) {
+                    val nextTs = pendingEventElapsedMs
                     pendingPkg = null
                     pendingEventElapsedMs = 0L
-                    mainHandler.post { requestScan(p, ts) }
+                    requestScan(nextPkg, nextTs)
+                } else {
+                    pendingPkg = null
+                    pendingEventElapsedMs = 0L
                 }
             }
         }
@@ -256,14 +364,18 @@ class RideAccessibilityService : AccessibilityService() {
         val effectiveMinFare = liveMinFareOverride ?: rules.minFare
         val autoAcceptOn = isAutoAcceptAllowed()
 
-        val scan = if (isForegroundBlocked()) null else scanBestWindow(pkg)
-        val tValidationCompletedMs = SystemClock.elapsedRealtime()
+        val scan = scanBestWindow(pkg)
+        val tWindowCollectedMs = SystemClock.elapsedRealtime()
         if (scan == null) {
             activeOfferFingerprint = null
             postDiagnostics {
-                it.copy(scanStarted = true, fareFound = false, acceptButtonFound = false,
+                it.copy(
+                    scanStarted = true,
+                    fareFound = false,
+                    acceptButtonFound = false,
                     actionResult = OfferActionResult.NO_ACTION.label,
-                    lastReason = "No readable window for $pkg")
+                    lastReason = "No readable window for $pkg"
+                )
             }
             return
         }
@@ -272,6 +384,22 @@ class RideAccessibilityService : AccessibilityService() {
         var tapOwnsNode = false
         try {
             val acceptFound = acceptNode != null
+
+            // Check if a previously dispatched Accept click is awaiting real UI booking confirmation
+            val activePending = pendingAccept
+            if (activePending != null && !activePending.resolved && activePending.pkg == pkg) {
+                val handled = handlePendingPostAccept(
+                    pending = activePending,
+                    platform = platform,
+                    pkg = pkg,
+                    lines = scan.lines,
+                    acceptFound = acceptFound,
+                    effectiveMinFare = effectiveMinFare,
+                    autoAcceptOn = autoAcceptOn
+                )
+                if (handled) return
+            }
+
             val validation = RideOfferValidators.validateAndParse(
                 platform = platform,
                 pkg = pkg,
@@ -284,9 +412,9 @@ class RideAccessibilityService : AccessibilityService() {
             // Non-ride screen (referral, notification, wallet, home/map, searching): do nothing, no log, no TTS!
             if (!validation.isGenuineOffer) {
                 activeOfferFingerprint = null
-                val valMs = (tValidationCompletedMs - tEventReceivedMs).coerceAtLeast(0L)
-                val extractMs = (tFareExtractedMs - tValidationCompletedMs).coerceAtLeast(0L)
-                val totalMs = (tFareExtractedMs - tEventReceivedMs).coerceAtLeast(0L)
+                val eventToFareMs = (tFareExtractedMs - tEventReceivedMs).coerceAtLeast(0L)
+                val collectMs = (tWindowCollectedMs - tEventReceivedMs).coerceAtLeast(0L)
+                val parseMs = (tFareExtractedMs - tWindowCollectedMs).coerceAtLeast(0L)
                 postDiagnostics {
                     it.copy(
                         detectedPackage = pkg,
@@ -302,8 +430,8 @@ class RideAccessibilityService : AccessibilityService() {
                         autoAcceptEnabled = autoAcceptOn,
                         actionResult = OfferActionResult.NO_ACTION.label,
                         lastReason = validation.rejectionReason.ifBlank { "Not a genuine ride offer." },
-                        stageLatencySummary = "val=${valMs}ms • scan=${extractMs}ms",
-                        totalLatencyMs = totalMs
+                        stageLatencySummary = "scan=${collectMs}ms • fare=${parseMs}ms",
+                        totalLatencyMs = eventToFareMs
                     )
                 }
                 return
@@ -372,66 +500,64 @@ class RideAccessibilityService : AccessibilityService() {
             // Mark fingerprint immediately before tap attempt so duplicate events cannot re-trigger.
             activeOfferFingerprint = fingerprint
 
-            // 4. Execute immediate Accept click if eligible and permitted (NO network/DB/TTS before tap!)
-            var tAcceptAttemptedMs: Long? = null
-            var tAcceptConfirmedMs: Long? = null
-            var accepted = false
-            var tapExpired = false
-            var finalActionResult = evaluation.actionResult
-            var finalReason = evaluation.reason
+            // 4. Execute immediate Accept click BEFORE any DB/TTS/diagnostics formatting.
+            var tClickDispatchedMs: Long? = null
+            var resultState: RideResultState = evaluation.resultState
+            var finalActionResult: OfferActionResult = evaluation.actionResult
+            var finalReason: String = evaluation.reason
 
             if (evaluation.shouldTap && acceptNode != null) {
                 if (!isEngineRunning || BuildConfig.DEBUG || !isAutoAcceptAllowed() || isForegroundBlocked()) {
-                    tapExpired = true
-                    finalActionResult = OfferActionResult.NO_ACTION
+                    resultState = RideResultState.OFFER_EXPIRED
+                    finalActionResult = OfferActionResult.OFFER_EXPIRED
                     finalReason = "Offer invalidated before tap (foreground changed or stopped)."
                 } else {
                     tapOwnsNode = true
-                    tAcceptAttemptedMs = SystemClock.elapsedRealtime()
-                    val clicked = try {
-                        clickAcceptImmediate(acceptNode, pkg)
+                    val dispatchStatus = try {
+                        clickAcceptFast(acceptNode, pkg)
                     } finally {
                         recycleCompat(acceptNode)
                     }
-                    if (clicked) {
-                        tAcceptConfirmedMs = SystemClock.elapsedRealtime()
-                        accepted = true
-                        finalActionResult = OfferActionResult.ACCEPTED
-                        finalReason = "Accepted ride offer (₹${card.fareRupees})."
-                    } else {
-                        tapExpired = isForegroundBlocked()
-                        finalActionResult = OfferActionResult.NO_ACTION
-                        finalReason = "Accept button click failed or offer expired — No action taken."
+                    tClickDispatchedMs = SystemClock.elapsedRealtime()
+                    when (dispatchStatus) {
+                        ClickDispatchStatus.SENT -> {
+                            // ACTION_CLICK returning true is NOT booking confirmation — await real confirmation UI.
+                            resultState = RideResultState.ACCEPT_ACTION_SENT
+                            finalActionResult = OfferActionResult.ACCEPT_ACTION_SENT
+                            finalReason = "Accept click dispatched (₹${card.fareRupees}) — awaiting platform booking confirmation."
+                        }
+                        ClickDispatchStatus.EXPIRED -> {
+                            resultState = RideResultState.OFFER_EXPIRED
+                            finalActionResult = OfferActionResult.OFFER_EXPIRED
+                            finalReason = "Offer expired or foreground changed before click completed."
+                        }
+                        ClickDispatchStatus.FAILED -> {
+                            resultState = RideResultState.ACCEPT_FAILED
+                            finalActionResult = OfferActionResult.ACCEPT_FAILED
+                            finalReason = "Accept button click dispatch failed — No action taken."
+                        }
                     }
                 }
             }
 
             // 5. Async post-action telemetry, diagnostics, TTS, and DB logging
-            val valMs = (tValidationCompletedMs - tEventReceivedMs).coerceAtLeast(0L)
-            val extractMs = (tFareExtractedMs - tValidationCompletedMs).coerceAtLeast(0L)
-            val decisionMs = (tDecisionCompletedMs - tFareExtractedMs).coerceAtLeast(0L)
-            val acceptIdMs = if (scan.acceptIdentifiedAtMs > 0L) {
-                (scan.acceptIdentifiedAtMs - tValidationCompletedMs).coerceAtLeast(0L)
+            val eventToFareMs = (tFareExtractedMs - tEventReceivedMs).coerceAtLeast(0L)
+            val fareToDecisionMs = (tDecisionCompletedMs - tFareExtractedMs).coerceAtLeast(0L)
+            val btnDetectMs = if (scan.acceptIdentifiedAtMs > 0L) {
+                (scan.acceptIdentifiedAtMs - tEventReceivedMs).coerceAtLeast(0L)
             } else null
-            val tapMs = if (tAcceptAttemptedMs != null) {
-                (tAcceptAttemptedMs - tDecisionCompletedMs).coerceAtLeast(0L)
+            val clickDispatchMs = if (tClickDispatchedMs != null) {
+                (tClickDispatchedMs - tDecisionCompletedMs).coerceAtLeast(0L)
             } else null
-            val confirmMs = if (tAcceptAttemptedMs != null && tAcceptConfirmedMs != null) {
-                (tAcceptConfirmedMs - tAcceptAttemptedMs).coerceAtLeast(0L)
-            } else null
-            val totalMs = ((tAcceptConfirmedMs ?: tAcceptAttemptedMs ?: tDecisionCompletedMs) - tEventReceivedMs)
-                .coerceAtLeast(0L)
+            val totalMs = ((tClickDispatchedMs ?: tDecisionCompletedMs) - tEventReceivedMs).coerceAtLeast(0L)
 
             val latencyParts = buildList {
-                add("val=${valMs}ms")
-                add("fare=${extractMs}ms")
-                add("dec=${decisionMs}ms")
-                if (acceptIdMs != null) add("btn=${acceptIdMs}ms")
-                if (tapMs != null) add("tap=${tapMs}ms")
-                if (confirmMs != null) add("conf=${confirmMs}ms")
+                add("fare=${eventToFareMs}ms")
+                add("dec=${fareToDecisionMs}ms")
+                if (btnDetectMs != null) add("btn=${btnDetectMs}ms")
+                if (clickDispatchMs != null) add("click=${clickDispatchMs}ms")
             }.joinToString(" • ")
 
-            val isEligible = evaluation.eligibility == FareEligibility.ELIGIBLE
             val capturedFare = card.fareRupees
             val capturedDrop = card.dropLocationText.ifBlank { "—" }
             val capturedRate = card.trueRatePerKm
@@ -461,16 +587,16 @@ class RideAccessibilityService : AccessibilityService() {
 
             if (!isEngineRunning) return
 
-            val code = when {
-                accepted -> "AUTO_ACCEPTED"
-                tapExpired -> "OFFER_EXPIRED"
-                tAcceptAttemptedMs != null -> "TAP_FAILED"
-                BuildConfig.DEBUG && isEligible -> "DIAGNOSTIC_ELIGIBLE"
-                BuildConfig.DEBUG -> "DIAGNOSTIC_REJECT"
-                isEligible -> "SAFE_ALERT_MATCH"
-                else -> "SKIPPED_LOW_PAYOUT"
+            // Accurate TTS strictly matching actual state (never announce ELIGIBLE or SENT as confirmed booking!)
+            if (capturedConfidence != ReadConfidence.UNREADABLE) {
+                voiceAnnouncer?.announceRideState(
+                    state = resultState,
+                    fareRupees = capturedFare,
+                    enabled = rules.voiceEnabled
+                )
             }
 
+            // Always start accepted = false; only verified RIDE_CONFIRMED flips accepted = true!
             val log = RideLogEntity(
                 platformId = platform.id,
                 fareRupees = capturedFare,
@@ -478,36 +604,190 @@ class RideAccessibilityService : AccessibilityService() {
                 dropKm = 0f,
                 trueRatePerKm = capturedRate,
                 dropZoneName = capturedDrop,
-                accepted = accepted,
-                statusCode = code,
+                accepted = false,
+                statusCode = resultState.name,
                 fuelSavedRupees = 0,
                 timestampMillis = System.currentTimeMillis()
             )
 
-            if (capturedConfidence != ReadConfidence.UNREADABLE) {
-                voiceAnnouncer?.announceRideDecision(
-                    log = log.copy(accepted = accepted || isEligible),
-                    enabled = rules.voiceEnabled
-                )
+            val newPending = if (resultState == RideResultState.ACCEPT_ACTION_SENT && tClickDispatchedMs != null) {
+                PendingAcceptAttempt(
+                    pkg = pkg,
+                    platform = platform,
+                    fareRupees = capturedFare,
+                    fingerprint = fingerprint,
+                    sentElapsedMs = tClickDispatchedMs,
+                    baseLatencySummary = latencyParts
+                ).also { pendingAccept = it }
+            } else {
+                null
             }
 
             postActionScope.launch {
-                if (accepted) onAutoAccepted()
                 maybeDump(pkg, capturedLines, capturedConfidence.name)
-                try {
+                val insertedId = try {
                     AppDatabase.getInstance(applicationContext).coPilotDao().insertRideLog(log)
                 } catch (_: Exception) {
+                    0L
+                }
+                if (newPending != null) {
+                    newPending.rowId = insertedId
+                    scheduleConfirmationChecks(newPending)
                 }
             }
 
             Log.i(
                 TAG,
                 "OfferProcessed | pkg=$pkg (${platform.displayName}) | fare=₹$capturedFare | min=₹$effectiveMinFare | " +
-                    "eligibility=${evaluation.eligibility.label} | action=${finalActionResult.label} | " +
-                    "totalLatency=${totalMs}ms | stages=[$latencyParts]"
+                    "state=${resultState.name} | totalLatency=${totalMs}ms | stages=[$latencyParts]"
             )
         } finally {
             if (!tapOwnsNode) recycleCompat(acceptNode)
+        }
+    }
+
+    private fun handlePendingPostAccept(
+        pending: PendingAcceptAttempt,
+        platform: GigPlatform,
+        pkg: String,
+        lines: List<String>,
+        acceptFound: Boolean,
+        effectiveMinFare: Int,
+        autoAcceptOn: Boolean
+    ): Boolean {
+        val elapsedSinceSent = (SystemClock.elapsedRealtime() - pending.sentElapsedMs).coerceAtLeast(0L)
+        val outcome = RideOfferValidators.detectPostAcceptOutcome(
+            platform = platform,
+            pkg = pkg,
+            lines = lines,
+            hasAcceptButton = acceptFound,
+            expectedFareRupees = pending.fareRupees
+        )
+
+        val resolvedState: RideResultState? = when (outcome) {
+            PostAcceptOutcome.CONFIRMED -> RideResultState.RIDE_CONFIRMED
+            PostAcceptOutcome.EXPIRED -> RideResultState.OFFER_EXPIRED
+            PostAcceptOutcome.FAILED -> RideResultState.ACCEPT_FAILED
+            PostAcceptOutcome.STILL_ON_OFFER -> {
+                if (elapsedSinceSent >= SAME_OFFER_STILL_VISIBLE_TIMEOUT_MS) {
+                    RideResultState.ACCEPT_FAILED
+                } else {
+                    return true // Hold briefly while platform transitions; avoid double clicking
+                }
+            }
+            PostAcceptOutcome.INCONCLUSIVE -> {
+                // If another offer with an Accept button & different fare replaced it, close old pending as expired and process new offer.
+                if (acceptFound) {
+                    val altCheck = RideOfferValidators.validateAndParse(platform, pkg, lines, hasAcceptButton = true, swipe = false)
+                    if (altCheck.isGenuineOffer && altCheck.parsedCard != null && altCheck.parsedCard.fareRupees != pending.fareRupees) {
+                        resolvePendingOutcome(pending, RideResultState.OFFER_EXPIRED, elapsedSinceSent, effectiveMinFare, autoAcceptOn)
+                        return false
+                    }
+                }
+                if (elapsedSinceSent >= CONFIRMATION_TIMEOUT_MS) {
+                    RideResultState.OFFER_EXPIRED
+                } else {
+                    return true
+                }
+            }
+        }
+
+        if (resolvedState != null) {
+            resolvePendingOutcome(pending, resolvedState, elapsedSinceSent, effectiveMinFare, autoAcceptOn)
+            return true
+        }
+        return false
+    }
+
+    private fun resolvePendingOutcome(
+        pending: PendingAcceptAttempt,
+        finalState: RideResultState,
+        confirmDelayMs: Long,
+        effectiveMinFare: Int,
+        autoAcceptOn: Boolean
+    ) {
+        if (pending.resolved) return
+        pending.resolved = true
+        if (pendingAccept === pending) {
+            pendingAccept = null
+        }
+        activeOfferFingerprint = null
+
+        val isConfirmed = finalState == RideResultState.RIDE_CONFIRMED
+        val actionResult = when (finalState) {
+            RideResultState.RIDE_CONFIRMED -> OfferActionResult.RIDE_CONFIRMED
+            RideResultState.OFFER_EXPIRED -> OfferActionResult.OFFER_EXPIRED
+            RideResultState.ACCEPT_FAILED -> OfferActionResult.ACCEPT_FAILED
+            else -> OfferActionResult.NO_ACTION
+        }
+        val reason = when (finalState) {
+            RideResultState.RIDE_CONFIRMED ->
+                "${pending.platform.displayName} active trip UI confirmed (₹${pending.fareRupees}, +${confirmDelayMs}ms)."
+            RideResultState.OFFER_EXPIRED ->
+                "Offer expired or taken before booking confirmation."
+            RideResultState.ACCEPT_FAILED ->
+                "Accept action failed to book ride on ${pending.platform.displayName}."
+            else -> finalState.label
+        }
+
+        postDiagnostics {
+            it.copy(
+                detectedPackage = pending.pkg,
+                recognizedPlatform = pending.platform.displayName,
+                configuredMinFare = effectiveMinFare,
+                autoAcceptEnabled = autoAcceptOn,
+                actionResult = actionResult.label,
+                lastReason = reason,
+                stageLatencySummary = "${pending.baseLatencySummary} • conf=${confirmDelayMs}ms"
+            )
+        }
+
+        if (isEngineRunning) {
+            voiceAnnouncer?.announceRideState(
+                state = finalState,
+                fareRupees = pending.fareRupees,
+                enabled = rules.voiceEnabled
+            )
+        }
+
+        postActionScope.launch {
+            if (isConfirmed) onAutoAccepted()
+            if (pending.rowId > 0L) {
+                try {
+                    AppDatabase.getInstance(applicationContext).coPilotDao().updateRideOutcome(
+                        id = pending.rowId,
+                        accepted = isConfirmed,
+                        statusCode = finalState.name
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        Log.i(
+            TAG,
+            "PendingAcceptResolved | pkg=${pending.pkg} (${pending.platform.displayName}) | " +
+                "fare=₹${pending.fareRupees} | state=${finalState.name} | confDelay=${confirmDelayMs}ms"
+        )
+    }
+
+    private fun scheduleConfirmationChecks(pending: PendingAcceptAttempt) {
+        postActionScope.launch {
+            for (waitMs in longArrayOf(650L, 1400L, 2500L, 3500L)) {
+                delay(waitMs)
+                if (pending.resolved || !isEngineRunning) return@launch
+                requestScan(pending.pkg, SystemClock.elapsedRealtime())
+            }
+            if (!pending.resolved) {
+                val elapsed = (SystemClock.elapsedRealtime() - pending.sentElapsedMs).coerceAtLeast(0L)
+                resolvePendingOutcome(
+                    pending = pending,
+                    finalState = RideResultState.OFFER_EXPIRED,
+                    confirmDelayMs = elapsed,
+                    effectiveMinFare = liveMinFareOverride ?: rules.minFare,
+                    autoAcceptOn = isAutoAcceptAllowed()
+                )
+            }
         }
     }
 
@@ -633,22 +913,34 @@ class RideAccessibilityService : AccessibilityService() {
         val w = bounds.width()
         val h = bounds.height()
         if (w < 24 || h < 24) return false
-        if (h > (screenH * 0.40f).toInt()) return false
+        // Reject oversized card containers so parent walking stops strictly on the CTA pill/button.
+        if (h > (screenH * 0.22f).toInt()) return false
         return bounds.right > 0 && bounds.bottom > 0 && bounds.left < screenW && bounds.top < screenH
     }
 
     // --------------------------------------------------------------- clicking
 
-    private fun clickAcceptImmediate(node: AccessibilityNodeInfo, expectedPkg: String): Boolean {
-        if (isForegroundBlocked() || !node.refresh()) return false
-        val target = resolveClickableButtonNode(node) ?: return false
-        val targetPkg = target.packageName?.toString()?.trim()
-        if (targetPkg != expectedPkg || !AccessibilitySafetyPolicy.canExecuteAcceptAction(
-                targetPkg, targetPkg, isEngineRunning, BuildConfig.DEBUG, isAutoAcceptAllowed())
-        ) return false
-        val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        Log.i(TAG, "AcceptClick | pkg=$expectedPkg | result=$clicked")
-        return clicked
+    private fun clickAcceptFast(node: AccessibilityNodeInfo, expectedPkg: String): ClickDispatchStatus {
+        if (!node.refresh()) return ClickDispatchStatus.EXPIRED
+        val target = if (node.isClickable && node.isEnabled && node.isVisibleToUser) {
+            node
+        } else {
+            resolveClickableButtonNode(node) ?: return ClickDispatchStatus.FAILED
+        }
+        try {
+            val targetPkg = target.packageName?.toString()?.trim()
+            if (targetPkg != expectedPkg || !AccessibilitySafetyPolicy.canExecuteAcceptAction(
+                    targetPkg, targetPkg, isEngineRunning, BuildConfig.DEBUG, isAutoAcceptAllowed()
+                )
+            ) {
+                return ClickDispatchStatus.EXPIRED
+            }
+            val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            Log.i(TAG, "AcceptClick | pkg=$expectedPkg | dispatched=$clicked")
+            return if (clicked) ClickDispatchStatus.SENT else ClickDispatchStatus.FAILED
+        } finally {
+            if (target !== node) recycleCompat(target)
+        }
     }
 
     // ---------------------------------------------------------------- helpers
@@ -705,6 +997,7 @@ class RideAccessibilityService : AccessibilityService() {
         pendingEventElapsedMs = 0L
         trailingEventElapsedMs = 0L
         activeOfferFingerprint = null
+        pendingAccept = null
         mainHandler.removeCallbacks(trailingScan)
     }
 
@@ -747,10 +1040,12 @@ class RideAccessibilityService : AccessibilityService() {
         private const val TAG = "RideAccessibilitySvc"
         private const val KEY_AUTO_DATE = "today_auto_accept_date"
 
-        private const val MIN_SCAN_GAP_MS = 25L
-        private const val MAX_NODES = 1200
-        private const val MAX_DEPTH = 40
-        private const val MAX_BUTTON_PARENT_HOPS = 5
+        private const val MIN_CONTENT_SCAN_GAP_MS = 10L
+        private const val MAX_NODES = 900
+        private const val MAX_DEPTH = 36
+        private const val MAX_BUTTON_PARENT_HOPS = 8
+        private const val SAME_OFFER_STILL_VISIBLE_TIMEOUT_MS = 1200L
+        private const val CONFIRMATION_TIMEOUT_MS = 8000L
 
         private val _diagnostics = MutableStateFlow(DiagnosticSnapshot())
         val diagnostics: StateFlow<DiagnosticSnapshot> = _diagnostics.asStateFlow()

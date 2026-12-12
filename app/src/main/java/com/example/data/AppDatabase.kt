@@ -18,6 +18,9 @@ interface CoPilotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRideLog(log: RideLogEntity): Long
 
+    @Query("UPDATE ride_logs SET accepted = :accepted, statusCode = :statusCode WHERE id = :id")
+    suspend fun updateRideOutcome(id: Long, accepted: Boolean, statusCode: String)
+
     @Query("DELETE FROM ride_logs")
     suspend fun clearAllRideLogs()
 

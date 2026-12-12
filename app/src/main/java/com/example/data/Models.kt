@@ -14,27 +14,39 @@ enum class GigPlatform(
     val packageName: String,
     val category: String
 ) {
-    // Ride Apps
+    // Explicitly supported ride-hailing platforms only (delivery apps such as Swiggy/Zomato/Blinkit excluded)
     UBER("uber", "Uber", "com.ubercab.driver", "Ride"),
     OLA("ola", "Ola", "com.olacabs.oladriver", "Ride"),
-    RAPIDO("rapido", "Rapido", "com.rapido.rider", "Ride"),
-    PORTER("porter", "Porter", "com.theporter.android.driverpartner", "Ride"),
-
-    // Delivery Apps
-    SWIGGY("swiggy", "Swiggy", "in.swiggy.deliveryapp", "Delivery"),
-    ZOMATO("zomato", "Zomato", "com.application.zomato.partner", "Delivery"),
-    BLINKIT("blinkit", "Blinkit", "com.grofers.partner", "Delivery"),
-    ZEPTO("zepto", "Zepto", "com.zeptoconsumer.rider", "Delivery");
+    RAPIDO("rapido", "Rapido", "com.rapido.rider", "Ride");
 
     companion object {
+        val EXCLUDED_PLATFORM_PACKAGES: Set<String> = setOf(
+            "in.swiggy.deliveryapp",
+            "com.application.zomato.partner",
+            "com.grofers.partner",
+            "com.theporter.android.driverpartner",
+            "com.zeptoconsumer.rider"
+        )
+
         fun fromPackageName(pkg: String): GigPlatform? {
-            return entries.firstOrNull { it.packageName.equals(pkg, ignoreCase = true) }
+            val trimmed = pkg.trim()
+            if (trimmed in EXCLUDED_PLATFORM_PACKAGES) return null
+            return entries.firstOrNull { it.packageName.equals(trimmed, ignoreCase = true) }
         }
 
         fun fromId(id: String): GigPlatform? {
-            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
+            return entries.firstOrNull { it.id.equals(id.trim(), ignoreCase = true) }
         }
     }
+}
+
+enum class RideResultState(val label: String) {
+    BELOW_MINIMUM("Below Minimum"),
+    ELIGIBLE("Eligible"),
+    ACCEPT_ACTION_SENT("Accept Action Sent"),
+    RIDE_CONFIRMED("Ride Confirmed"),
+    ACCEPT_FAILED("Accept Failed"),
+    OFFER_EXPIRED("Offer Expired")
 }
 
 @Entity(tableName = "ride_logs")
