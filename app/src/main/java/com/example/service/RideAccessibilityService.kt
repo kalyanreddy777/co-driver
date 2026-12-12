@@ -270,9 +270,11 @@ class RideAccessibilityService : AccessibilityService() {
     }
 
     private fun windowPriorityScore(win: AccessibilityWindowInfo): Int {
-        val overlayScore = if (win.type == AccessibilityWindowInfo.TYPE_APPLICATION_OVERLAY) 1_000_000 else 0
-        val activeScore = if (win.isActive) 100_000 else 0
-        return overlayScore + activeScore + win.layer
+        // Higher Z-order layer puts floating incoming offer overlays ahead of underlying map/home windows.
+        val appWindowBonus = if (win.type == AccessibilityWindowInfo.TYPE_APPLICATION) 10_000 else 0
+        val activeBonus = if (win.isActive) 1_000 else 0
+        val focusedBonus = if (win.isFocused) 500 else 0
+        return (win.layer * 100_000) + appWindowBonus + activeBonus + focusedBonus
     }
 
     private fun scanBestWindow(pkg: String): ScreenScan? {
