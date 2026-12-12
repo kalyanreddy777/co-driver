@@ -1,0 +1,162 @@
+name: SIdeRIde Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Android versionCode (e.g. 26, 27, 28)"
+        required: true
+        default: "26"
+      version_name:
+        description: "Version name without 'v' (e.g. 1.0.26, 1.0.27)"
+        required: true
+        default: "1.0.26"
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Verify Build & Unit Tests
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Verify App Compiles
+        run: ./gradlew compileDebugKotlin --no-daemon --stacktrace
+
+  release:
+    name: Build & Publish Normal Release
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate and decode app signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PW: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PW" ] || [ -z "$KEY_PW" ]; then
+            echo "::error::Missing required GitHub Secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD)."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n' | base64 -d > "$RUNNER_TEMP/sideride-release.jks"
+          if [ ! -s "$RUNNER_TEMP/sideride-release.jks" ]; then
+            echo "::error::Decoded release keystore is empty."
+            exit 1
+          fi
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/sideride-release.jks" >> "$GITHUB_ENV"
+
+      - name: Resolve version metadata
+        run: |
+          if [ -n "${{ github.event.inputs.version_code }}" ]; then
+            V_CODE="${{ github.event.inputs.version_code }}"
+            V_NAME="${{ github.event.inputs.version_name }}"
+          else
+            TAG_RAW="${{ github.ref_name }}"
+            V_NAME="${TAG_RAW#v}"
+            V_NAME="${V_NAME#V}"
+            V_CODE="${V_NAME##*.}"
+          fi
+          echo "APP_VERSION_CODE=$V_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$V_NAME" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=v${V_NAME}" >> "$GITHUB_ENV"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build Installable APK
+        env:
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KEY_ALIAS: "upload"
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK Identity & Signature
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Installable APK missing at $APK_PATH"
+            exit 1
+          fi
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_PATH"
+          CERT_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$APK_PATH")
+          if echo "$CERT_OUT" | grep -qi "Android Debug"; then
+            echo "::error::Installable release APK must use the persistent SIdeRIde signing certificate."
+            exit 1
+          fi
+          BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH")
+          PKG_LINE=$(printf '%s\n' "$BADGING" | head -n 1)
+          printf '%s\n' "$PKG_LINE"
+          if echo "$BADGING" | grep -qi "application-debuggable"; then
+            echo "::error::Release APK must not be debuggable."
+            exit 1
+          fi
+          if ! echo "$PKG_LINE" | grep -q "name='com.aistudio.gigcopilot.rvkxmp'" || \
+             ! echo "$PKG_LINE" | grep -q "versionCode='${APP_VERSION_CODE}'" || \
+             ! echo "$PKG_LINE" | grep -q "versionName='${APP_VERSION_NAME}'"; then
+            echo "::error::Unexpected package identity: $PKG_LINE (expected com.aistudio.gigcopilot.rvkxmp / ${APP_VERSION_CODE} / ${APP_VERSION_NAME})"
+            exit 1
+          fi
+          cp "$APK_PATH" "sideride-v${APP_VERSION_NAME}.apk"
+          ls -lh "sideride-v${APP_VERSION_NAME}.apk"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK_OUT="sideride-v${APP_VERSION_NAME}.apk"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK_OUT" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$APK_OUT" \
+              --title "SIdeRIde v${APP_VERSION_NAME}" \
+              --notes "SIdeRIde v${APP_VERSION_NAME} (versionCode ${APP_VERSION_CODE})." \
+              --latest \
+              --target "${{ github.sha }}"
+          fi
+
+      - name: Remove temporary decoded keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sideride-release.jks"
