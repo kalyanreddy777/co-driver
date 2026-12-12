@@ -1,11 +1,15 @@
 package com.example.service
 
 import android.content.Context
-import android.os.Build
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.SetupChecklist
 import com.example.ui.theme.MyApplicationTheme
@@ -17,10 +21,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.util.ReflectionHelpers
+import org.robolectric.shadows.ShadowBuild
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33], qualifiers = "w412dp-h915dp-xxhdpi")
 class SetupHelperVerificationTest {
 
     @get:Rule
@@ -103,10 +107,8 @@ class SetupHelperVerificationTest {
     @Test
     fun `SetupHelper read reflects Xiaomi OEM autostart as unverifiable and persists manual check`() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val origManufacturer = Build.MANUFACTURER
-        val origBrand = Build.BRAND
-        ReflectionHelpers.setStaticField(Build::class.java, "MANUFACTURER", "Xiaomi")
-        ReflectionHelpers.setStaticField(Build::class.java, "BRAND", "Redmi")
+        ShadowBuild.setManufacturer("Xiaomi")
+        ShadowBuild.setBrand("Redmi")
         try {
             SetupHelper.setAutostartManualConfirmation(ctx, false)
             val before = SetupHelper.read(ctx)
@@ -119,8 +121,7 @@ class SetupHelperVerificationTest {
             assertEquals(BackgroundRunStatus.UNVERIFIABLE, after.backgroundRunStatus)
             assertTrue(after.autostartManuallyConfirmed)
         } finally {
-            ReflectionHelpers.setStaticField(Build::class.java, "MANUFACTURER", origManufacturer)
-            ReflectionHelpers.setStaticField(Build::class.java, "BRAND", origBrand)
+            ShadowBuild.reset()
         }
     }
 
@@ -128,31 +129,33 @@ class SetupHelperVerificationTest {
     fun `SetupChecklist shows green verified badge only for verified states and distinct badges for exempted and manual check`() {
         composeTestRule.setContent {
             MyApplicationTheme {
-                SetupChecklist(
-                    state = SetupState(
-                        accessibilityOn = false,
-                        batteryUnrestricted = false,
-                        notificationsOn = false,
-                        backgroundRunStatus = BackgroundRunStatus.UNVERIFIABLE,
-                        autostartManuallyConfirmed = true,
-                        unusedAppStatus = UnusedAppStatus.EXEMPTED,
-                        unusedAppPermissionExempted = true
-                    ),
-                    onAccessibility = {},
-                    onAppInfo = {},
-                    onBattery = {},
-                    onAutostart = {},
-                    onManualAutostartConfirm = {},
-                    onUnusedApps = {},
-                    onNotifications = {}
-                )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SetupChecklist(
+                        state = SetupState(
+                            accessibilityOn = false,
+                            batteryUnrestricted = false,
+                            notificationsOn = false,
+                            backgroundRunStatus = BackgroundRunStatus.UNVERIFIABLE,
+                            autostartManuallyConfirmed = true,
+                            unusedAppStatus = UnusedAppStatus.EXEMPTED,
+                            unusedAppPermissionExempted = true
+                        ),
+                        onAccessibility = {},
+                        onAppInfo = {},
+                        onBattery = {},
+                        onAutostart = {},
+                        onManualAutostartConfirm = {},
+                        onUnusedApps = {},
+                        onNotifications = {}
+                    )
+                }
             }
         }
 
         // Unverified / disabled items must never render an "Enabled" badge
         composeTestRule.onNodeWithText("Enabled").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Manual check").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Exempted").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Open").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Manual check").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Exempted").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Open").performScrollTo().assertIsDisplayed()
     }
 }
