@@ -3,6 +3,7 @@ name: Build Signed Release APK
 on:
   push:
     tags:
+      - "build-v*"
       - "release-v*"
       - "rc-v*"
   workflow_dispatch:
@@ -10,17 +11,21 @@ on:
       version_code:
         description: "Release versionCode"
         required: true
-        default: "25"
+        default: "26"
       version_name:
         description: "Release versionName"
         required: true
-        default: "1.0.25"
+        default: "1.0.26"
       release_tag:
         description: "GitHub release tag name"
         required: true
-        default: "v1.0.25"
+        default: "v1.0.26"
       prerelease:
         description: "Publish as pre-release (false = public Latest release)"
+        required: true
+        default: "false"
+      publish_release:
+        description: "Publish to GitHub Releases (false = build & verify artifact only)"
         required: true
         default: "false"
 
@@ -68,24 +73,34 @@ jobs:
             V_NAME="${{ github.event.inputs.version_name }}"
             R_TAG="${{ github.event.inputs.release_tag }}"
             IS_PRE="${{ github.event.inputs.prerelease }}"
+            PUB="${{ github.event.inputs.publish_release }}"
           else
             TAG_RAW="${{ github.ref_name }}"
-            if [[ "$TAG_RAW" == release-v* ]]; then
+            if [[ "$TAG_RAW" == build-v* ]]; then
+              V_NAME="${TAG_RAW#build-v}"
+              V_CODE="${V_NAME##*.}"
+              R_TAG="v${V_NAME}"
+              IS_PRE="false"
+              PUB="false"
+            elif [[ "$TAG_RAW" == release-v* ]]; then
               V_NAME="${TAG_RAW#release-v}"
               V_CODE="${V_NAME##*.}"
               R_TAG="v${V_NAME}"
               IS_PRE="false"
+              PUB="true"
             else
               V_NAME="${TAG_RAW#rc-v}"
               V_CODE="${V_NAME##*.}"
               R_TAG="v${V_NAME}-rc1"
               IS_PRE="true"
+              PUB="true"
             fi
           fi
           echo "APP_VERSION_CODE=$V_CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$V_NAME" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=$R_TAG" >> "$GITHUB_ENV"
           echo "IS_PRERELEASE=$IS_PRE" >> "$GITHUB_ENV"
+          echo "SHOULD_PUBLISH=$PUB" >> "$GITHUB_ENV"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -116,12 +131,23 @@ jobs:
             exit 1
           fi
           BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH")
+          PKG_LINE=$(printf '%s\n' "$BADGING" | head -n 1)
           printf '%s\n' "$BADGING" | head -n 5 || true
           if echo "$BADGING" | grep -qi "application-debuggable"; then
             echo "::error::Release APK must NOT have application-debuggable set!"
             exit 1
           fi
+          if ! echo "$PKG_LINE" | grep -q "name='com.aistudio.gigcopilot.rvkxmp'" || \
+             ! echo "$PKG_LINE" | grep -q "versionCode='${APP_VERSION_CODE}'" || \
+             ! echo "$PKG_LINE" | grep -q "versionName='${APP_VERSION_NAME}'"; then
+            echo "::error::Unexpected badging identity: $PKG_LINE (expected com.aistudio.gigcopilot.rvkxmp / ${APP_VERSION_CODE} / ${APP_VERSION_NAME})"
+            exit 1
+          fi
           cp "$APK_PATH" "sideride-v${APP_VERSION_NAME}-release.apk"
+          APK_SIZE=$(wc -c < "sideride-v${APP_VERSION_NAME}-release.apk")
+          CERT_SHA256=$(printf '%s\n' "$CERT_OUT" | grep -m1 "SHA-256" || true)
+          CERT_DN=$(printf '%s\n' "$CERT_OUT" | grep -m1 "certificate DN" || true)
+          echo "::notice title=ReleaseVerify::${PKG_LINE} | size=${APK_SIZE} | ${CERT_DN} | ${CERT_SHA256}"
           ls -lh "sideride-v${APP_VERSION_NAME}-release.apk"
 
       - name: Upload Signed Release Candidate Artifact
@@ -132,6 +158,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish Signed Release to GitHub Releases
+        if: env.SHOULD_PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
